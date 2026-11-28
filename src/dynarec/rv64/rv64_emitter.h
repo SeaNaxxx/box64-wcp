@@ -949,6 +949,7 @@
 #define FEQS(rd, frs1, frs2) EMIT(R_type(0b1010000, frs2, frs1, 0b010, rd, 0b1010011))
 #define FLTS(rd, frs1, frs2) EMIT(R_type(0b1010000, frs2, frs1, 0b001, rd, 0b1010011))
 #define FLES(rd, frs1, frs2) EMIT(R_type(0b1010000, frs2, frs1, 0b000, rd, 0b1010011))
+#define FLEQS(rd, frs1, frs2) EMIT(R_type(0b1010000, frs2, frs1, 0b100, rd, 0b1010011))
 
 // RV64F
 // Convert from signed 64bits to Single
@@ -995,6 +996,7 @@
 #define FEQD(rd, frs1, frs2) EMIT(R_type(0b1010001, frs2, frs1, 0b010, rd, 0b1010011))
 #define FLTD(rd, frs1, frs2) EMIT(R_type(0b1010001, frs2, frs1, 0b001, rd, 0b1010011))
 #define FLED(rd, frs1, frs2) EMIT(R_type(0b1010001, frs2, frs1, 0b000, rd, 0b1010011))
+#define FLEQD(rd, frs1, frs2) EMIT(R_type(0b1010001, frs2, frs1, 0b100, rd, 0b1010011))
 
 #define FADDD(frd, frs1, frs2) EMIT(R_type(0b0000001, frs2, frs1, 0b111, frd, 0b1010011))
 #define FSUBD(frd, frs1, frs2) EMIT(R_type(0b0000101, frs2, frs1, 0b111, frd, 0b1010011))
@@ -1250,67 +1252,6 @@
 #define ORCB(rd, rs) EMIT(I_type(0b001010000111, rs, 0b101, rd, 0b0010011))
 // Byte-reverse register
 #define REV8(rd, rs) EMIT(I_type(0b011010111000, rs, 0b101, rd, 0b0010011))
-
-// Byte-reverse register, rd can be the same as rs or s1, but rs cannot be the same as s1.
-#define REV8xw(rd, rs, s1, s2, s3, s4) \
-    if (cpuext.zbb) {                  \
-        REV8(rd, rs);                  \
-        if (!rex.w) {                  \
-            SRLI(rd, rd, 32);          \
-        }                              \
-    } else if (cpuext.xtheadbb) {      \
-        if (rex.w) {                   \
-            TH_REV(rd, rs);            \
-        } else {                       \
-            TH_REVW(rd, rs);           \
-        }                              \
-    } else {                           \
-        MOV_U12(s2, 0xff);             \
-        if (rex.w) {                   \
-            SLLI(s1, rs, 56);          \
-            SRLI(s3, rs, 56);          \
-            SRLI(s4, rs, 40);          \
-            SLLI(s2, s2, 8);           \
-            AND(s4, s4, s2);           \
-            OR(s1, s1, s3);            \
-            OR(s1, s1, s4);            \
-            SLLI(s3, rs, 40);          \
-            SLLI(s4, s2, 40);          \
-            AND(s3, s3, s4);           \
-            OR(s1, s1, s3);            \
-            SRLI(s3, rs, 24);          \
-            SLLI(s4, s2, 8);           \
-            AND(s3, s3, s4);           \
-            OR(s1, s1, s3);            \
-            SLLI(s3, rs, 24);          \
-            SLLI(s4, s2, 32);          \
-            AND(s3, s3, s4);           \
-            OR(s1, s1, s3);            \
-            SRLI(s3, rs, 8);           \
-            SLLI(s4, s2, 16);          \
-            AND(s3, s3, s4);           \
-            OR(s1, s1, s3);            \
-            SLLI(s3, rs, 8);           \
-            SLLI(s4, s2, 24);          \
-            AND(s3, s3, s4);           \
-            OR(rd, s1, s3);            \
-        } else {                       \
-            SLLIW(s2, s2, 8);          \
-            SLLIW(s1, rs, 24);         \
-            SRLIW(s3, rs, 24);         \
-            SRLIW(s4, rs, 8);          \
-            AND(s4, s4, s2);           \
-            OR(s1, s1, s3);            \
-            OR(s1, s1, s4);            \
-            SLLIW(s3, rs, 8);          \
-            MOV32w(s2, 0xFF0000);      \
-            AND(s3, s3, s2);           \
-            OR(rd, s1, s3);            \
-        }                              \
-    }                                  \
-    if (!rex.w)                        \
-        ZEXTW2(rd, rd);
-
 
 // Zbc
 //  Carry-less multiply (low-part)

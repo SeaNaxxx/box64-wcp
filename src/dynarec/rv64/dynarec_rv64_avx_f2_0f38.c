@@ -83,7 +83,47 @@ uintptr_t dynarec64_AVX_F2_0F38(dynarec_rv64_t* dyn, uintptr_t addr, uintptr_t i
             BEQZ_MARK2(x5);
             ADDI(gd, xZR, 0);
             BEQZ_MARK2(x4);
-            ADDI(x3, xZR, 1);
+            if (cpuext.vector && cpuext.vlen >= 32 && cpuext.zbb && cpuext.zicond) {
+                ADDI(x5, x4, -1);
+                ANDN(x2, x4, x5, x2);
+                AND(x5, x4, x5);
+                ANDI(x3, vd, 1);
+                CZERO_EQZ(gd, x2, x3);
+                BEQZ_MARK2(x5);
+                CPOP(x2, x5);
+                SLTIU(x2, x2, rex.w ? 11 : 8);
+                BNEZ_MARK4(x2);
+
+                rvv_config_t incoming = dyn->rvv;
+                int bit_count = rex.w ? 64 : 32;
+                int grouping = bit_count > cpuext.vlen ? VECTOR_LMUL2 : VECTOR_LMUL1;
+                int selection = vpu_get_scratch(dyn);
+                int source_bits = vpu_get_scratch_lmul(dyn, grouping);
+                int positions = vpu_get_scratch_lmul(dyn, grouping);
+                int deposited = vpu_get_scratch_lmul(dyn, grouping);
+                rvv_set_config(dyn, ninst, x2, VECTOR_SEW64, VECTOR_LMUL1, 1);
+                VMV_S_X(VMASK, vd);
+                VMV_S_X(selection, x4);
+                rvv_set_config(dyn, ninst, x2, VECTOR_SEW8, grouping, bit_count);
+                VMV_V_I(source_bits, 0);
+                VMERGE_VIM(source_bits, source_bits, 1);
+                VIOTA_M(positions, selection, VECTOR_UNMASKED);
+                VRGATHER_VV(deposited, source_bits, positions, VECTOR_UNMASKED);
+                VMSNE_VI(VMASK, deposited, 0, VECTOR_UNMASKED);
+                VMAND_MM(VMASK, VMASK, selection);
+                rvv_set_config(dyn, ninst, x2, VECTOR_SEW64, VECTOR_LMUL1, 1);
+                VMV_X_S(gd, VMASK);
+                if (!rex.w) { ZEXTW2(gd, gd); }
+                if (incoming.vl)
+                    rvv_set_config(dyn, ninst, x2, incoming.sew, incoming.lmul, incoming.vl);
+                dyn->rvv = incoming;
+                B_MARK2_nocond;
+                MARK4;
+                MV(x4, x5);
+                ADDI(x3, xZR, 2);
+            } else {
+                ADDI(x3, xZR, 1);
+            }
             MARK;
             ADDI(x5, x4, -1);
             ANDN(x2, x4, x5, x2);
@@ -105,39 +145,67 @@ uintptr_t dynarec64_AVX_F2_0F38(dynarec_rv64_t* dyn, uintptr_t addr, uintptr_t i
             MARK2;
             if (gb1) MV(gb1, gd);
             break;
-        case 0xF6:
+        case 0xF6: {
             INST_NAME("MULX Gd, Vd, Ed (,RDX)");
             nextop = F8;
-            GETGDd;
-            GETED(0);
-            GETVD;
+            GETGDw;
+            UP32_WRITE64(gd);
+            vd = TO_NAT(vex.v);
+            if (gd != vd) MARKREGd(vd);
+            if (MODREG) {
+                ed = TO_NAT((nextop & 7) + (rex.b << 3));
+                MARKREGs(ed);
+            } else {
+                SMREAD();
+                addr = geted(dyn, addr, ninst, nextop, &wback, x2, x1, &fixedaddress, rex, NULL, 1, 0);
+                ed = x1;
+                if (rex.w) {
+                    LD(ed, wback, fixedaddress);
+                } else {
+                    LWU(ed, wback, fixedaddress);
+                }
+            }
             if (rex.w) {
                 MARKREGs(xRDX);
-                if ((gd == xRDX) || (gd == ed) || (gd == vd))
-                    gb1 = x3;
-                else
-                    gb1 = gd;
-                MULHU(gb1, xRDX, ed);
-                if (gd != vd) { MUL(vd, xRDX, ed); }
-                if (gb1 == x3) {
-                    MV(gd, gb1);
+                if (gd == vd) {
+                    MULHU(gd, xRDX, ed);
+                } else {
+                    int high = gd == xRDX || gd == ed ? x3 : gd;
+                    MULHU(high, xRDX, ed);
+                    MUL(vd, xRDX, ed);
+                    if (high != gd) { MV(gd, high); }
                 }
             } else {
-                ZEXTW2(x4, xRDX);
-                ZEXTW2(x5, ed);
-                MUL(x3, x4, x5);
-                if (gd != vd) { ZEXTW2(vd, x3); }
-                SRLI(gd, x3, 32);
+                int left = xRDX;
+                int right = ed;
+                if (!isUpper32Zero(dyn, ninst, xRDX)) {
+                    ZEXTW2(x4, xRDX);
+                    left = x4;
+                }
+                if (ed == xRDX) {
+                    right = left;
+                } else if (MODREG && !isUpper32Zero(dyn, ninst, ed)) {
+                    ZEXTW2(x5, ed);
+                    right = x5;
+                }
+                int product = gd != vd && !NEED_ZEROUP32(vd) ? vd : x3;
+                MUL(product, left, right);
+                if (gd != vd && product != vd) {
+                    ZEXTW2(vd, product);
+                    UP32_ZERO(vd);
+                }
+                SRLI(gd, product, 32);
+                UP32_ZERO(gd);
             }
             break;
+        }
         case 0xF7:
             INST_NAME("SHRX Gd, Ed, Vd");
             nextop = F8;
             GETGDd;
             GETED(0);
-            GETVD;
-            ANDI(x5, vd, rex.w ? 0x3f : 0x1f);
-            SRLxw(gd, ed, x5);
+            vd = TO_NAT(vex.v);
+            SRLxw(gd, ed, vd);
             break;
         default:
             DEFAULT;

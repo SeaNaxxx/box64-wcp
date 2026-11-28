@@ -362,7 +362,7 @@ void simd_copy(dynarec_rv64_t* dyn, int ninst, int s1, int dst, int src, unsigne
     simd_cache_t value = dyn->e.simd[src];
     int to = simd_allocate(dyn, ninst, s1, dst);
     simd_cache_t* c = &dyn->e.simd[dst];
-    if (cpuext.xtheadvector || (!vex && bytes == 16 && (c->valid & SIMD_HI128))) {
+    if (cpuext.xtheadvector || (!vex && (c->valid & ~regions))) {
         rvv_set_vl_for_width(dyn, ninst, s1, VECTOR_SEWANY, VECTOR_LMUL1, bytes);
         VMV_V_V(to, from);
     } else {
@@ -419,60 +419,162 @@ void simd_scalar_arith(dynarec_rv64_t* dyn, int ninst, int s1, int dst, int left
     }
 }
 
+void simd_packed_arith(dynarec_rv64_t* dyn, int ninst, int dst, int left, int right, int sew, int opcode, int branch_if_ordered)
+{
+    int j64;
+    MAYUSE(j64);
+    const int strict_nan = !BOX64ENV(dynarec_fastnan);
+    int result = strict_nan && (dst == left || dst == right) ? vpu_get_scratch(dyn) : dst;
+    switch (opcode) {
+        case 0x58: VFADD_VV(result, left, right, VECTOR_UNMASKED); break;
+        case 0x59: VFMUL_VV(result, left, right, VECTOR_UNMASKED); break;
+        case 0x5C: VFSUB_VV(result, left, right, VECTOR_UNMASKED); break;
+    }
+    if (!strict_nan) return;
+
+    const int same_source = left == right;
+    VMFNE_VV(VMASK, result, result, VECTOR_UNMASKED);
+    if (branch_if_ordered) {
+        VFIRST_M(x4, VMASK, VECTOR_UNMASKED);
+        BLT_MARK(x4, xZR);
+    }
+    if (!same_source || opcode == 0x5C) VFSGNJN_VV(result, result, result, VECTOR_MASKED);
+    if (sew == VECTOR_SEW32) {
+        MOV32w(x4, 0x00400000);
+    } else {
+        MOV64x(x4, 0x0008000000000000ULL);
+    }
+    if (!same_source) {
+        VMFNE_VV(VMASK, right, right, VECTOR_UNMASKED);
+        VOR_VX(result, right, x4, VECTOR_MASKED);
+    }
+    if (!same_source || opcode == 0x5C) VMFNE_VV(VMASK, left, left, VECTOR_UNMASKED);
+    VOR_VX(result, left, x4, VECTOR_MASKED);
+    if (branch_if_ordered) MARK;
+    if (result != dst) {
+        VMV_V_V(dst, result);
+    }
+}
+
+void simd_packed_sqrt(dynarec_rv64_t* dyn, int ninst, int dst, int source, int sew, int branch_if_ordered)
+{
+    int j64;
+    MAYUSE(j64);
+    const int strict_nan = !BOX64ENV(dynarec_fastnan);
+    const int result = strict_nan && dst == source ? vpu_get_scratch(dyn) : dst;
+    VFSQRT_V(result, source, VECTOR_UNMASKED);
+    if (!strict_nan) return;
+
+    VMFNE_VV(VMASK, result, result, VECTOR_UNMASKED);
+    if (branch_if_ordered) {
+        VFIRST_M(x4, VMASK, VECTOR_UNMASKED);
+        BLT_MARK(x4, xZR);
+    }
+    VFSGNJN_VV(result, result, result, VECTOR_MASKED);
+    if (sew == VECTOR_SEW32) {
+        MOV32w(x4, 0x00400000);
+    } else {
+        MOV64x(x4, 0x0008000000000000ULL);
+    }
+    VMFNE_VV(VMASK, source, source, VECTOR_UNMASKED);
+    VOR_VX(result, source, x4, VECTOR_MASKED);
+    if (branch_if_ordered) MARK;
+    if (result != dst) {
+        VMV_V_V(dst, result);
+    }
+}
+
 void simd_compare(dynarec_rv64_t* dyn, int ninst, int dst, int left, int right, unsigned predicate)
 {
-    int temp = vpu_get_scratch(dyn);
-    int ordered = vpu_get_scratch(dyn);
-    unsigned p = predicate & 15;
-    if (p == 3 || p == 7 || p == 8 || p == 12) {
-        VMFEQ_VV(ordered, left, left, VECTOR_UNMASKED);
-        VMFEQ_VV(temp, right, right, VECTOR_UNMASKED);
-        VMAND_MM(ordered, ordered, temp);
-    }
-    switch (p) {
+    predicate &= 15;
+    switch (predicate) {
         case 0: VMFEQ_VV(VMASK, left, right, VECTOR_UNMASKED); break;
         case 1: VMFLT_VV(VMASK, left, right, VECTOR_UNMASKED); break;
         case 2: VMFLE_VV(VMASK, left, right, VECTOR_UNMASKED); break;
-        case 3: VMNAND_MM(VMASK, ordered, ordered); break;
-        case 4:
+        case 3:
+        case 8: {
+            VMFNE_VV(VMASK, left, left, VECTOR_UNMASKED);
+            if (left != right) {
+                int right_nan = vpu_get_scratch(dyn);
+                VMFNE_VV(right_nan, right, right, VECTOR_UNMASKED);
+                VMOR_MM(VMASK, VMASK, right_nan);
+                if (predicate == 8) {
+                    VMFEQ_VV(right_nan, left, right, VECTOR_UNMASKED);
+                    VMOR_MM(VMASK, VMASK, right_nan);
+                }
+            } else if (predicate == 8) {
+                VMV_V_I(dst, -1);
+                return;
+            }
+            break;
+        }
+        case 4: VMFNE_VV(VMASK, left, right, VECTOR_UNMASKED); break;
         case 5:
         case 6:
-            if (p == 4) {
-                VMFEQ_VV(temp, left, right, VECTOR_UNMASKED);
-            } else if (p == 5) {
-                VMFLT_VV(temp, left, right, VECTOR_UNMASKED);
-            } else {
-                VMFLE_VV(temp, left, right, VECTOR_UNMASKED);
-            }
-            VMNAND_MM(VMASK, temp, temp);
-            break;
-        case 7: VMAND_MM(VMASK, ordered, ordered); break;
-        case 8:
-            VMFEQ_VV(temp, left, right, VECTOR_UNMASKED);
-            VMNAND_MM(VMASK, ordered, ordered);
-            VMOR_MM(VMASK, VMASK, temp);
-            break;
         case 9:
         case 10:
-            if (p == 9) {
-                VMFLE_VV(temp, right, left, VECTOR_UNMASKED);
+            if (predicate == 5) {
+                VMFLT_VV(VMASK, left, right, VECTOR_UNMASKED);
+            } else if (predicate == 6) {
+                VMFLE_VV(VMASK, left, right, VECTOR_UNMASKED);
+            } else if (predicate == 9) {
+                VMFLE_VV(VMASK, right, left, VECTOR_UNMASKED);
             } else {
-                VMFLT_VV(temp, right, left, VECTOR_UNMASKED);
+                VMFLT_VV(VMASK, right, left, VECTOR_UNMASKED);
             }
-            VMNAND_MM(VMASK, temp, temp);
+            VMV_V_I(dst, -1);
+            VMERGE_VIM(dst, dst, 0);
+            return;
+        case 7:
+        case 12: {
+            VMFEQ_VV(VMASK, left, left, VECTOR_UNMASKED);
+            if (left != right) {
+                int right_ordered = vpu_get_scratch(dyn);
+                VMFEQ_VV(right_ordered, right, right, VECTOR_UNMASKED);
+                VMAND_MM(VMASK, VMASK, right_ordered);
+                if (predicate == 12) {
+                    VMFNE_VV(right_ordered, left, right, VECTOR_UNMASKED);
+                    VMAND_MM(VMASK, VMASK, right_ordered);
+                }
+            } else if (predicate == 12) {
+                VMV_V_I(dst, 0);
+                return;
+            }
             break;
-        case 11: VMXOR_MM(VMASK, VMASK, VMASK); break;
-        case 12:
-            VMFEQ_VV(temp, left, right, VECTOR_UNMASKED);
-            VMNAND_MM(VMASK, temp, temp);
-            VMAND_MM(VMASK, VMASK, ordered);
-            break;
+        }
+        case 11: VMV_V_I(dst, 0); return;
         case 13: VMFLE_VV(VMASK, right, left, VECTOR_UNMASKED); break;
         case 14: VMFLT_VV(VMASK, right, left, VECTOR_UNMASKED); break;
-        case 15: VMXNOR_MM(VMASK, VMASK, VMASK); break;
+        case 15: VMV_V_I(dst, -1); return;
     }
-    VXOR_VV(dst, dst, dst, VECTOR_UNMASKED);
-    VMERGE_VIM(dst, dst, 0x1f);
+    VSBC_VVM(dst, left, left);
+}
+
+void simd_aeskeygenassist(dynarec_rv64_t* dyn, int ninst, int dst, int src, int source_in_scratch, unsigned round_constant)
+{
+    int substituted = src;
+    if (!source_in_scratch) {
+        substituted = vpu_get_scratch(dyn);
+        VMV_V_V(substituted, src);
+    }
+    int indices = vpu_get_scratch(dyn);
+    VMV_V_I(indices, 0);
+    VAESEF_VV(substituted, indices);
+    simd_set_width(dyn, ninst, x1, VECTOR_SEW64, 16);
+    const uint64_t low_indices = 0x040b0e010b0e0104ULL;
+    const uint64_t high_indices = 0x0c0306090306090cULL;
+    TABLE64_(x4, high_indices);
+    VMV_S_X(VMASK, x4);
+    TABLE64_(x4, low_indices);
+    VSLIDE1UP_VX(indices, VMASK, x4, VECTOR_UNMASKED);
+    simd_set_width(dyn, ninst, x1, VECTOR_SEW8, 16);
+    VRGATHER_VV(dst, substituted, indices, VECTOR_UNMASKED);
+    if (round_constant) {
+        simd_set_width(dyn, ninst, x1, VECTOR_SEW64, 16);
+        ADDI(x4, xZR, round_constant);
+        SLLI(x4, x4, 32);
+        VXOR_VX(dst, dst, x4, VECTOR_UNMASKED);
+    }
 }
 
 void simd_pcmpistri_negative_equal_each(dynarec_rv64_t* dyn, int ninst, int left, int right, unsigned lanes)
@@ -517,34 +619,10 @@ void simd_pcmpistri_negative_equal_each(dynarec_rv64_t* dyn, int ninst, int left
     ADDI(xRCX, xZR, lanes);
 }
 
-void simd_pcmpistrm_equal_each(dynarec_rv64_t* dyn, int ninst, int dst, int left, int right, unsigned control)
+static void simd_equal_each_mask(dynarec_rv64_t* dyn, int ninst, int left, int right, int left_valid, int right_valid, unsigned control)
 {
-    CLEAR_FLAGS();
-    SET_DFNONE();
-    int left_zero = vpu_get_scratch(dyn);
-    int right_zero = vpu_get_scratch(dyn);
-    int left_valid = vpu_get_scratch(dyn);
-    int right_valid = vpu_get_scratch(dyn);
     int equal_valid = vpu_get_scratch(dyn);
     int both_invalid = vpu_get_scratch(dyn);
-    VMSEQ_VI(left_zero, left, 0, VECTOR_UNMASKED);
-    VMSEQ_VI(right_zero, right, 0, VECTOR_UNMASKED);
-    IFX (X_SF) {
-        VFIRST_M(x4, left_zero, VECTOR_UNMASKED);
-        ADDI(x4, x4, 1);
-        SNEZ(x4, x4);
-        SLLI(x4, x4, F_SF);
-        OR(xFlags, xFlags, x4);
-    }
-    IFX (X_ZF) {
-        VFIRST_M(x4, right_zero, VECTOR_UNMASKED);
-        ADDI(x4, x4, 1);
-        SNEZ(x4, x4);
-        SLLI(x4, x4, F_ZF);
-        OR(xFlags, xFlags, x4);
-    }
-    VMSBF_M(left_valid, left_zero, VECTOR_UNMASKED);
-    VMSBF_M(right_valid, right_zero, VECTOR_UNMASKED);
     VMAND_MM(equal_valid, left_valid, right_valid);
     VMSEQ_VV(both_invalid, left, right, VECTOR_UNMASKED);
     VMAND_MM(equal_valid, equal_valid, both_invalid);
@@ -555,7 +633,11 @@ void simd_pcmpistrm_equal_each(dynarec_rv64_t* dyn, int ninst, int dst, int left
         VMOR_MM(VMASK, equal_valid, both_invalid);
         if ((control & 0x30) == 0x30) VMXOR_MM(VMASK, VMASK, right_valid);
     }
-    if (control & 0x40) {
+}
+
+static void simd_finish_pcmpstr(dynarec_rv64_t* dyn, int ninst, int dst, unsigned control)
+{
+    if (dst >= 0 && (control & 0x40)) {
         IFX (X_CF | X_OF) {
             VFIRST_M(x4, VMASK, VECTOR_UNMASKED);
             IFX (X_CF) {
@@ -588,9 +670,197 @@ void simd_pcmpistrm_equal_each(dynarec_rv64_t* dyn, int ninst, int dst, int left
             SLLI(x5, x5, F_OF2);
             OR(xFlags, xFlags, x5);
         }
-        VMV_V_I(dst, 0);
-        VMV_S_X(dst, x4);
+        if (dst >= 0) {
+            VMV_V_I(dst, 0);
+            VMV_S_X(dst, x4);
+        } else {
+            int lanes = (control & 1) ? 8 : 16;
+            if (control & 0x40) {
+                uint8_t u8;
+                int j64;
+                ADDI(xRCX, xZR, lanes);
+                BEQZ_MARK(x4);
+                CLZxw(x5, x4, 0, x1, x2, x3);
+                ADDI(xRCX, xZR, 31);
+                SUB(xRCX, xRCX, x5);
+                MARK;
+            } else {
+                BSETI(x4, x4, lanes, x5);
+                CTZxw(xRCX, x4, 0, x2, x3);
+            }
+        }
     }
+}
+
+static void simd_pcmpstr_search_mask(dynarec_rv64_t* dyn, int ninst, int left, int right, int right_valid, unsigned control)
+{
+    int64_t j64;
+    int ranges = control & 0x04;
+    int needle = vpu_get_scratch(dyn);
+    int upper = ranges ? vpu_get_scratch(dyn) : -1;
+    if (ranges) ANDI(x6, x6, -2);
+    VMXOR_MM(VMASK, VMASK, VMASK);
+    BEQZ_MARK2(x6);
+    BEQZ_MARK2(x4);
+    MARK3;
+    ADDI(x6, x6, ranges ? -2 : -1);
+    VRGATHER_VX(needle, left, x6, VECTOR_UNMASKED);
+    if (ranges) {
+        ADDI(x5, x6, 1);
+        VRGATHER_VX(upper, left, x5, VECTOR_UNMASKED);
+        if (control & 2) {
+            VMSLE_VV(needle, needle, right, VECTOR_UNMASKED);
+            VMSLE_VV(upper, right, upper, VECTOR_UNMASKED);
+        } else {
+            VMSLEU_VV(needle, needle, right, VECTOR_UNMASKED);
+            VMSLEU_VV(upper, right, upper, VECTOR_UNMASKED);
+        }
+        VMAND_MM(needle, needle, upper);
+    } else {
+        VMSEQ_VV(needle, right, needle, VECTOR_UNMASKED);
+    }
+    VMOR_MM(VMASK, VMASK, needle);
+    BNEZ_MARK3(x6);
+    MARK2;
+    if ((control & 0x30) == 0x10) {
+        VMNAND_MM(VMASK, VMASK, right_valid);
+    } else if ((control & 0x30) == 0x30) {
+        VMANDN_MM(VMASK, right_valid, VMASK);
+    } else {
+        VMAND_MM(VMASK, VMASK, right_valid);
+    }
+}
+
+static void simd_pcmpstr_ordered_mask(dynarec_rv64_t* dyn, int ninst, int left, int right, int right_valid, int indices, int lanes, unsigned control)
+{
+    int64_t j64;
+    int needle = vpu_get_scratch(dyn);
+    int shifted = vpu_get_scratch(dyn);
+    VMXNOR_MM(VMASK, VMASK, VMASK);
+    BEQZ_MARK2(x6);
+    ADDI(x2, xZR, lanes);
+    BGEU_MARK3(x4, x2);
+    SUB(x5, x4, x6);
+    ADDI(x5, x5, 1);
+    BGE(x5, xZR, 8);
+    MV(x5, xZR);
+    VMSLTU_VX(VMASK, indices, x5, VECTOR_UNMASKED);
+    BEQZ_MARK2(x5);
+    MARK3;
+    MV(x4, xZR);
+    MARK4;
+    VRGATHER_VX(needle, left, x4, VECTOR_UNMASKED);
+    VSLIDEDOWN_VX(shifted, right, x4, VECTOR_UNMASKED);
+    VMSEQ_VV(needle, needle, shifted, VECTOR_UNMASKED);
+    VMSLTU_VX(shifted, indices, x2, VECTOR_UNMASKED);
+    VMORN_MM(needle, needle, shifted);
+    VMAND_MM(VMASK, VMASK, needle);
+    VFIRST_M(x5, VMASK, VECTOR_UNMASKED);
+    BLT_MARK2(x5, xZR);
+    ADDI(x4, x4, 1);
+    ADDI(x2, x2, -1);
+    BNE_MARK4(x4, x6);
+    MARK2;
+    if ((control & 0x30) == 0x10) {
+        VMNAND_MM(VMASK, VMASK, VMASK);
+    } else if ((control & 0x30) == 0x30) {
+        VMXOR_MM(VMASK, VMASK, right_valid);
+    }
+}
+
+void simd_pcmpistr(dynarec_rv64_t* dyn, int ninst, int dst, int left, int right, unsigned control)
+{
+    CLEAR_FLAGS();
+    SET_DFNONE();
+    int lanes = (control & 1) ? 8 : 16;
+    int mode = control & 0x0c;
+    int left_zero = vpu_get_scratch(dyn);
+    int right_zero = vpu_get_scratch(dyn);
+    int right_valid = vpu_get_scratch(dyn);
+    VMSEQ_VI(left_zero, left, 0, VECTOR_UNMASKED);
+    VMSEQ_VI(right_zero, right, 0, VECTOR_UNMASKED);
+    if (mode != 0x08 || (dyn->insts[ninst].x64.gen_flags & X_SF)) VFIRST_M(x6, left_zero, VECTOR_UNMASKED);
+    if (mode != 0x08 || (dyn->insts[ninst].x64.gen_flags & X_ZF)) VFIRST_M(x4, right_zero, VECTOR_UNMASKED);
+    IFX (X_SF) {
+        SLTIU(x5, x6, lanes);
+        SLLI(x5, x5, F_SF);
+        OR(xFlags, xFlags, x5);
+    }
+    IFX (X_ZF) {
+        SLTIU(x5, x4, lanes);
+        SLLI(x5, x5, F_ZF);
+        OR(xFlags, xFlags, x5);
+    }
+    VMSBF_M(right_valid, right_zero, VECTOR_UNMASKED);
+    if (mode != 0x08) {
+        BGE(x6, xZR, 8);
+        ADDI(x6, xZR, lanes);
+        if (mode == 0x0c) {
+            int indices = vpu_get_scratch(dyn);
+            VID_V(indices, VECTOR_UNMASKED);
+            simd_pcmpstr_ordered_mask(dyn, ninst, left, right, right_valid, indices, lanes, control);
+        } else {
+            simd_pcmpstr_search_mask(dyn, ninst, left, right, right_valid, control);
+        }
+    } else {
+        int left_valid = vpu_get_scratch(dyn);
+        VMSBF_M(left_valid, left_zero, VECTOR_UNMASKED);
+        simd_equal_each_mask(dyn, ninst, left, right, left_valid, right_valid, control);
+    }
+    simd_finish_pcmpstr(dyn, ninst, dst, control);
+}
+
+static void simd_explicit_length(dynarec_rv64_t* dyn, int ninst, int dst, int length, int wide, int lanes, unsigned flag, int flag_shift)
+{
+    if (wide) {
+        SRAI(x5, length, 63);
+        XOR(dst, length, x5);
+        SUB(dst, dst, x5);
+    } else {
+        SRAIW(x5, length, 31);
+        XOR(dst, length, x5);
+        SUBW(dst, dst, x5);
+    }
+    SLTIU(x5, dst, lanes);
+    IFX (flag) {
+        SLLI(x1, x5, flag_shift);
+        OR(xFlags, xFlags, x1);
+    }
+}
+
+static void simd_explicit_valid_mask(dynarec_rv64_t* dyn, int ninst, int dst, int indices, int length, int wide, int lanes, unsigned flag, int flag_shift)
+{
+    simd_explicit_length(dyn, ninst, x4, length, wide, lanes, flag, flag_shift);
+    ADDI(x5, x5, -1);
+    OR(x4, x4, x5);
+    VMSLTU_VX(dst, indices, x4, VECTOR_UNMASKED);
+}
+
+void simd_pcmpestr(dynarec_rv64_t* dyn, int ninst, int dst, int left, int right, unsigned control, int wide_lengths)
+{
+    CLEAR_FLAGS();
+    SET_DFNONE();
+    int lanes = (control & 1) ? 8 : 16;
+    int indices = vpu_get_scratch(dyn);
+    int right_valid = vpu_get_scratch(dyn);
+    VID_V(indices, VECTOR_UNMASKED);
+    if ((control & 0x0c) == 0x08) {
+        int left_valid = vpu_get_scratch(dyn);
+        simd_explicit_valid_mask(dyn, ninst, left_valid, indices, xRAX, wide_lengths, lanes, X_SF, F_SF);
+        simd_explicit_valid_mask(dyn, ninst, right_valid, indices, xRDX, wide_lengths, lanes, X_ZF, F_ZF);
+        simd_equal_each_mask(dyn, ninst, left, right, left_valid, right_valid, control);
+    } else {
+        simd_explicit_length(dyn, ninst, x6, xRAX, wide_lengths, lanes, X_SF, F_SF);
+        BNE(x5, xZR, 8);
+        ADDI(x6, xZR, lanes);
+        simd_explicit_valid_mask(dyn, ninst, right_valid, indices, xRDX, wide_lengths, lanes, X_ZF, F_ZF);
+        if ((control & 0x0c) == 0x0c) {
+            simd_pcmpstr_ordered_mask(dyn, ninst, left, right, right_valid, indices, lanes, control);
+        } else {
+            simd_pcmpstr_search_mask(dyn, ninst, left, right, right_valid, control);
+        }
+    }
+    simd_finish_pcmpstr(dyn, ninst, dst, control);
 }
 
 void simd_commit(dynarec_rv64_t* dyn, int ninst, int a, unsigned written, unsigned zero)
@@ -918,6 +1188,61 @@ void simd_set_width(dynarec_rv64_t* dyn, int ninst, int s1, int sew, int width)
 {
     rvv_note_requirement(dyn, ninst, sew, VECTOR_LMUL1, width >> sew);
     dyn->vector_eew = rvv_set_config(dyn, ninst, s1, sew, VECTOR_LMUL1, width >> sew);
+}
+
+void simd_cvtps2dq(dynarec_rv64_t* dyn, int ninst, int dst, int src, int truncate)
+{
+    int j64;
+    MAYUSE(j64);
+    const int strict = !BOX64ENV(dynarec_fastround);
+    if (strict) FSFLAGSI(0);
+    if (truncate && !cpuext.xtheadvector) {
+        VFCVT_RTZ_X_F_V(dst, src, VECTOR_UNMASKED);
+    } else if (truncate) {
+        ADDI(x4, xZR, RD_RTZ);
+        FSRM(x4, x4);
+        VFCVT_X_F_V(dst, src, VECTOR_UNMASKED);
+        FSRM(xZR, x4);
+    } else {
+        VFCVT_X_F_V(dst, src, VECTOR_UNMASKED);
+    }
+    if (!strict) return;
+
+    if (cpuext.xtheadvector) {
+        MOV32w(x4, 0x7fffffff);
+        VMSEQ_VX(VMASK, dst, x4, VECTOR_UNMASKED);
+        MOV32w(x4, 0x80000000);
+        VMERGE_VXM(dst, dst, x4);
+        FRFLAGS(x5);
+        ANDI(x5, x5, (1 << FR_NV) | (1 << FR_OF));
+        BEQ_MARK(x5, xZR);
+        emit_mxcsr_raise_invalid(x4);
+        MARK;
+        FRFLAGS(x5);
+        ANDI(x5, x5, 1 << FR_NX);
+        BEQ_MARK2(x5, xZR);
+        emit_mxcsr_raise_precision(x4);
+        MARK2;
+        return;
+    }
+
+    FRFLAGS(x5);
+    ANDI(x5, x5, (1 << FR_NV) | (1 << FR_OF) | (1 << FR_NX));
+    BEQ_MARK2(x5, xZR);
+    ANDI(x6, x5, (1 << FR_NV) | (1 << FR_OF));
+    BEQZ_MARK(x6);
+    MOV32w(x4, 0x7fffffff);
+    VMSEQ_VX(VMASK, dst, x4, VECTOR_UNMASKED);
+    VADD_VI(dst, dst, 1, VECTOR_MASKED);
+    MARK;
+    SNEZ(x6, x6);
+    ANDI(x5, x5, 1 << FR_NX);
+    SLLI(x5, x5, 5 - FR_NX);
+    OR(x5, x5, x6);
+    LW(x4, xEmu, offsetof(x64emu_t, mxcsr));
+    OR(x4, x4, x5);
+    SW(x4, xEmu, offsetof(x64emu_t, mxcsr));
+    MARK2;
 }
 
 void simd_load_reg(dynarec_rv64_t* dyn, int ninst, int s1, int vreg, int a, int width, int sew)

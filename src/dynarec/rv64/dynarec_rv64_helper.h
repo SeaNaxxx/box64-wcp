@@ -632,22 +632,6 @@
         }                                                                                        \
     } while (0)
 
-// Get EY as a 128bits vector, even if vex.l is set
-#define GETEY128_vector(a, D, sew)                                                               \
-    do {                                                                                         \
-        if (MODREG) {                                                                            \
-            a = VREG((nextop & 7) + (rex.b << 3));                                               \
-            simd_load_reg(dyn, ninst, x1, a, (nextop & 7) + (rex.b << 3), 16, sew);              \
-        } else {                                                                                 \
-            a = vpu_get_scratch(dyn);                                                            \
-            SMREAD();                                                                            \
-            addr = geted(dyn, addr, ninst, nextop, &ed, x3, x2, &fixedaddress, rex, NULL, 0, D); \
-            simd_set_width(dyn, ninst, x1, sew, 16);                                             \
-            VLE_V(a, ed, sew, VECTOR_UNMASKED, VECTOR_NFIELD1);                                  \
-        }                                                                                        \
-        SET_AVX_VECTOR_WIDTH(x1, sew);                                                           \
-    } while (0)
-
 #define VEC_SRC_KEEP(a, dst)                  \
     do {                                      \
         if ((a) == (dst)) {                   \
@@ -684,21 +668,6 @@
             VMV_V_V(safe_, (a));                                      \
             (a) = safe_;                                              \
         }                                                             \
-    } while (0)
-
-// Get EY as a vector of w bytes (for instructions whose source operand is narrower than the destination)
-#define GETEY_vector_w(a, D, sew, w)                                                             \
-    do {                                                                                         \
-        if (MODREG) {                                                                            \
-            a = VREG((nextop & 7) + (rex.b << 3));                                               \
-            simd_load_reg(dyn, ninst, x1, a, (nextop & 7) + (rex.b << 3), w, sew);               \
-        } else {                                                                                 \
-            a = vpu_get_scratch(dyn);                                                            \
-            SMREAD();                                                                            \
-            addr = geted(dyn, addr, ninst, nextop, &ed, x3, x2, &fixedaddress, rex, NULL, 0, D); \
-            simd_set_width(dyn, ninst, x1, sew, w);                                              \
-            VLE_V(a, ed, sew, VECTOR_UNMASKED, VECTOR_NFIELD1);                                  \
-        }                                                                                        \
     } while (0)
 
 #define PUTGY_vector(a, sew) simd_store_reg(dyn, ninst, x1, a, gd, 16 << vex.l, sew)
@@ -1004,8 +973,8 @@
     j64 = GET##M - dyn->native_size; \
     B##OP(reg1, reg2, j64)
 
-#define Bxx_geni(OP, M, reg1, reg2, i)     \
-    j64 = GET##M##i(i) - dyn->native_size; \
+#define Bxx_geni(OP, M, reg1, reg2, index)     \
+    j64 = GET##M##i(index) - dyn->native_size; \
     B##OP(reg1, reg2, j64)
 
 // Branch to MARK if reg1==reg2 (use j64)
@@ -1793,6 +1762,7 @@
 #define emit_cmp8           STEPNAME(emit_cmp8)
 #define emit_cmp16          STEPNAME(emit_cmp16)
 #define emit_cmp32          STEPNAME(emit_cmp32)
+#define emit_comis          STEPNAME(emit_comis)
 #define emit_cmp8_0         STEPNAME(emit_cmp8_0)
 #define emit_cmp16_0        STEPNAME(emit_cmp16_0)
 #define emit_cmp32_0        STEPNAME(emit_cmp32_0)
@@ -1964,20 +1934,29 @@ void simd_reflect(dynarec_rv64_t* dyn, int ninst, int s1, int s2);
 #define simd_copy         STEPNAME(simd_copy)
 #define simd_seed_scalar  STEPNAME(simd_seed_scalar)
 #define simd_scalar_arith STEPNAME(simd_scalar_arith)
+#define simd_packed_arith STEPNAME(simd_packed_arith)
+#define simd_packed_sqrt  STEPNAME(simd_packed_sqrt)
 #define simd_compare      STEPNAME(simd_compare)
+#define simd_aeskeygenassist STEPNAME(simd_aeskeygenassist)
 #define simd_pcmpistri_negative_equal_each STEPNAME(simd_pcmpistri_negative_equal_each)
-#define simd_pcmpistrm_equal_each STEPNAME(simd_pcmpistrm_equal_each)
+#define simd_pcmpistr       STEPNAME(simd_pcmpistr)
+#define simd_pcmpestr       STEPNAME(simd_pcmpestr)
 int simd_write(dynarec_rv64_t* dyn, int ninst, int s1, int a, unsigned bytes, int sew);
 void simd_copy(dynarec_rv64_t* dyn, int ninst, int s1, int dst, int src, unsigned bytes, int vex);
 int simd_seed_scalar(dynarec_rv64_t* dyn, int ninst, int s1, int dst, int src, int sew);
 void simd_compare(dynarec_rv64_t* dyn, int ninst, int dst, int left, int right, unsigned predicate);
+void simd_aeskeygenassist(dynarec_rv64_t* dyn, int ninst, int dst, int src, int source_in_scratch, unsigned round_constant);
 void simd_pcmpistri_negative_equal_each(dynarec_rv64_t* dyn, int ninst, int left, int right, unsigned lanes);
-void simd_pcmpistrm_equal_each(dynarec_rv64_t* dyn, int ninst, int dst, int left, int right, unsigned control);
+void simd_pcmpistr(dynarec_rv64_t* dyn, int ninst, int dst, int left, int right, unsigned control);
+void simd_pcmpestr(dynarec_rv64_t* dyn, int ninst, int dst, int left, int right, unsigned control, int wide_lengths);
 void simd_scalar_arith(dynarec_rv64_t* dyn, int ninst, int s1, int dst, int left, int right, int sew, int opcode);
+void simd_packed_arith(dynarec_rv64_t* dyn, int ninst, int dst, int left, int right, int sew, int opcode, int branch_if_ordered);
+void simd_packed_sqrt(dynarec_rv64_t* dyn, int ninst, int dst, int source, int sew, int branch_if_ordered);
 #define simd_commit      STEPNAME(simd_commit)
 #define simd_get_reg     STEPNAME(simd_get_reg)
 #define simd_forget_reg  STEPNAME(simd_forget_reg)
 #define simd_set_width   STEPNAME(simd_set_width)
+#define simd_cvtps2dq    STEPNAME(simd_cvtps2dq)
 #define simd_load_reg    STEPNAME(simd_load_reg)
 #define simd_store_reg   STEPNAME(simd_store_reg)
 #define simd_flush_upper STEPNAME(simd_flush_upper)
@@ -2001,6 +1980,7 @@ void simd_flush_upper(dynarec_rv64_t* dyn, int ninst, int s1, int a);
 #define simd_cache_transform STEPNAME(simd_cache_transform)
 #define rv64_move64    STEPNAME(rv64_move64)
 #define rv64_move32    STEPNAME(rv64_move32)
+#define emit_bswap     STEPNAME(emit_bswap)
 
 #define rvv_set_config STEPNAME(rvv_set_config)
 #define rvv_set_vl_for_width  STEPNAME(rvv_set_vl_for_width)
@@ -2025,6 +2005,7 @@ void grab_segdata(dynarec_rv64_t* dyn, uintptr_t addr, int ninst, int reg, int s
 void emit_cmp8(dynarec_rv64_t* dyn, int ninst, int s1, int s2, int s3, int s4, int s5, int s6);
 void emit_cmp16(dynarec_rv64_t* dyn, int ninst, int s1, int s2, int s3, int s4, int s5, int s6);
 void emit_cmp32(dynarec_rv64_t* dyn, int ninst, rex_t rex, int s1, int s2, int s3, int s4, int s5, int s6);
+void emit_comis(dynarec_rv64_t* dyn, int ninst, int left, int right, int is_double);
 void emit_cmp8_0(dynarec_rv64_t* dyn, int ninst, int s1, int s3, int s4);
 void emit_cmp16_0(dynarec_rv64_t* dyn, int ninst, int s1, int s3, int s4);
 void emit_cmp32_0(dynarec_rv64_t* dyn, int ninst, rex_t rex, uint8_t nextop, int s1, int s3, int s4, int s5);
@@ -2179,6 +2160,7 @@ void simd_cache_transform(dynarec_rv64_t* dyn, int ninst, int cacheupd, int s1, 
 
 void rv64_move64(dynarec_rv64_t* dyn, int ninst, int reg, int64_t val, int s1, int s2);
 void rv64_move32(dynarec_rv64_t* dyn, int ninst, int reg, int32_t val);
+void emit_bswap(dynarec_rv64_t* dyn, int ninst, int dst, int src, int wide, int zero_extend, int work, int other, int mask);
 
 int rvv_set_config(dynarec_rv64_t* dyn, int ninst, int s1, int sew, int lmul, unsigned vl);
 int rvv_set_vl_for_width(dynarec_rv64_t* dyn, int ninst, int s1, int sew, int vlmul, unsigned bytes);
@@ -2251,6 +2233,7 @@ void simd_reflect_fp_reg(dynarec_rv64_t* dyn, int ninst, int s1, int a);
 
 void simd_sync_upper(dynarec_rv64_t* dyn, int ninst, int s1, int next);
 void simd_set_width(dynarec_rv64_t* dyn, int ninst, int s1, int sew, int width);
+void simd_cvtps2dq(dynarec_rv64_t* dyn, int ninst, int dst, int src, int truncate);
 void simd_load_reg(dynarec_rv64_t* dyn, int ninst, int s1, int vreg, int a, int width, int sew);
 void simd_store_reg(dynarec_rv64_t* dyn, int ninst, int s1, int vreg, int a, int width, int sew);
 

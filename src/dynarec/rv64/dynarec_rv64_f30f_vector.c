@@ -117,28 +117,24 @@ uintptr_t dynarec64_F30F_vector(dynarec_rv64_t* dyn, uintptr_t addr, uintptr_t i
         case 0x2A:
             INST_NAME("CVTSI2SS Gx, Ed");
             nextop = F8;
-            if (rex.w) {
-                SET_ELEMENT_WIDTH(x3, VECTOR_SEW64);
-                GETGX_vector(v0, 1, VECTOR_SEW64);
-                GETED(0);
-            } else {
-                SET_ELEMENT_WIDTH(x3, VECTOR_SEW32);
-                GETGX_vector(v0, 1, VECTOR_SEW32);
-                GETED(0);
-            }
-            if (rex.w) {
-                FCVTSL(v0, ed, BOX64ENV(dynarec_fastround) <= 1 ? RD_DYN : RD_RNE);
-                SET_ELEMENT_WIDTH(x3, VECTOR_SEW32);
-            } else {
-                FCVTSW(v0, ed, BOX64ENV(dynarec_fastround) <= 1 ? RD_DYN : RD_RNE);
-            }
+            GETG;
+            GETED(0);
+            d0 = fpu_get_scratch(dyn);
+            if (rex.w)
+                FCVTSL(d0, ed, BOX64ENV(dynarec_fastround) <= 1 ? RD_DYN : RD_RNE);
+            else
+                FCVTSW(d0, ed, BOX64ENV(dynarec_fastround) <= 1 ? RD_DYN : RD_RNE);
             if (cpuext.xtheadvector) {
+                v0 = simd_get_reg(dyn, ninst, x1, gd, 1, VECTOR_SEW32);
                 v1 = vpu_get_scratch(dyn);
-                VFMV_S_F(v1, v0);
+                VFMV_S_F(v1, d0);
                 VECTOR_LOAD_VMASK(0b0001, x4);
                 VMERGE_VVM(v0, v0, v1); // implies VMASK
             } else {
-                VFMV_S_F(v0, v0);
+                v0 = simd_access(dyn, ninst, x1, gd, 0, 0);
+                SET_ELEMENT_WIDTH(x3, VECTOR_SEW32);
+                simd_commit(dyn, ninst, gd, SIMD_LO32, 0);
+                VFMV_S_F(v0, d0);
             }
             break;
         case 0x2C:
@@ -292,6 +288,30 @@ uintptr_t dynarec64_F30F_vector(dynarec_rv64_t* dyn, uintptr_t addr, uintptr_t i
             if (!BOX64ENV(dynarec_fastnan)) return 0;
             INST_NAME("CVTSS2SD Gx, Ex");
             nextop = F8;
+            if (!cpuext.xtheadvector) {
+                GETG;
+                SET_ELEMENT_WIDTH(x1, VECTOR_SEW32);
+                if (MODREG) {
+                    ed = (nextop & 7) + (rex.b << 3);
+                    v1 = simd_access(dyn, ninst, x1, ed, SIMD_LO32, 0);
+                } else {
+                    SMREAD();
+                    addr = geted(dyn, addr, ninst, nextop, &ed, x2, x3, &fixedaddress, rex, NULL, 0, 0);
+                    v1 = vpu_get_scratch(dyn);
+                    LWU(x4, ed, fixedaddress);
+                    VMV_S_X(v1, x4);
+                }
+                v0 = simd_access(dyn, ninst, x1, gd, SIMD_XMM, 0);
+                /* Widen the scalar into a separate m1 group, then merge only the low double. */
+                rvv_set_config(dyn, ninst, x1, VECTOR_SEW32, VECTOR_LMULF2, 1);
+                VECTOR_LOAD_VMASK(1, x4);
+                d0 = vpu_get_scratch_lmul(dyn, VECTOR_LMUL1);
+                VFWCVT_F_F_V(d0, v1, VECTOR_MASKED);
+                rvv_set_vl_for_width(dyn, ninst, x1, VECTOR_SEW64, VECTOR_LMUL1, 16);
+                VMERGE_VVM(v0, v0, d0);
+                simd_commit(dyn, ninst, gd, SIMD_LO64, 0);
+                break;
+            }
             SET_ELEMENT_WIDTH(x1, VECTOR_SEW32);
             if (MODREG) {
                 GETGX_vector(v0, 1, VECTOR_SEW32);
@@ -321,31 +341,7 @@ uintptr_t dynarec64_F30F_vector(dynarec_rv64_t* dyn, uintptr_t addr, uintptr_t i
             SET_ELEMENT_WIDTH(x1, VECTOR_SEW32);
             GETEX_vector(v1, 0, 0, VECTOR_SEW32);
             GETGX_empty_vector(v0);
-            if (!BOX64ENV(dynarec_fastround)) FSFLAGSI(0);
-            if (cpuext.xtheadvector) {
-                ADDI(x4, xZR, 1); // RTZ
-                FSRM(x4, x4);
-                VFCVT_X_F_V(v0, v1, VECTOR_UNMASKED);
-                FSRM(xZR, x4);
-            } else {
-                VFCVT_RTZ_X_F_V(v0, v1, VECTOR_UNMASKED);
-            }
-            if (!BOX64ENV(dynarec_fastround)) {
-                MOV32w(x4, 0x7fffffff);
-                VMSEQ_VX(VMASK, v0, x4, VECTOR_UNMASKED);
-                MOV32w(x4, 0x80000000);
-                VMERGE_VXM(v0, v0, x4);
-                FRFLAGS(x5);
-                ANDI(x5, x5, (1 << FR_NV) | (1 << FR_OF));
-                BEQ_MARK(x5, xZR);
-                emit_mxcsr_raise_invalid(x4);
-                MARK;
-                FRFLAGS(x5);
-                ANDI(x5, x5, 1 << FR_NX);
-                BEQ_MARK2(x5, xZR);
-                emit_mxcsr_raise_precision(x4);
-                MARK2;
-            }
+            simd_cvtps2dq(dyn, ninst, v0, v1, 1);
             break;
         case 0x5C:
             INST_NAME("SUBSS Gx, Ex");
@@ -475,6 +471,13 @@ uintptr_t dynarec64_F30F_vector(dynarec_rv64_t* dyn, uintptr_t addr, uintptr_t i
         case 0x7E:
             INST_NAME("MOVQ Gx, Ex");
             nextop = F8;
+            if (MODREG && !cpuext.xtheadvector) {
+                gd = ((nextop >> 3) & 7) + (rex.r << 3);
+                ed = (nextop & 7) + (rex.b << 3);
+                simd_copy(dyn, ninst, x1, gd, ed, 8, 0);
+                simd_commit(dyn, ninst, gd, 0, SIMD_HI64);
+                break;
+            }
             SET_ELEMENT_WIDTH(x1, VECTOR_SEW64);
             if (MODREG) {
                 GETEX_vector(v1, 0, 0, VECTOR_SEW64);

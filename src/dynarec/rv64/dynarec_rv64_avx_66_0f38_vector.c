@@ -133,21 +133,33 @@ uintptr_t dynarec64_AVX_66_0F38_vector(dynarec_rv64_t* dyn, uintptr_t addr, uint
             PUTGY_vector(v0, sew);
             break;
         }
-        case 0x04:
+        case 0x04: {
             INST_NAME("VPMADDUBSW Gx, Vx, Ex");
             nextop = F8;
-            GETGY_empty_VYEY_vector(v0, q0, q1, VECTOR_SEW8);
-            q2 = vpu_get_scratch_lmul(dyn, VECTOR_LMUL2);
-            q3 = vpu_get_scratch(dyn);
-            q4 = vpu_get_scratch(dyn);
-            simd_set_width(dyn, ninst, x1, VECTOR_SEW8, 16 << vex.l);
-            VWMULSU_VV(q2, q1, q0, VECTOR_UNMASKED);
-            rvv_set_vl_for_width(dyn, ninst, x1, VECTOR_SEW16, VECTOR_LMUL1, 16 << vex.l);
-            VNSRL_WI(q3, q2, 0, VECTOR_UNMASKED);
-            VNSRL_WI(q4, q2, 16, VECTOR_UNMASKED);
-            VSADD_VV(v0, q3, q4, VECTOR_UNMASKED);
+            unsigned width = 16 << vex.l;
+            unsigned grouping = cpuext.vlen >= 2 * width ? VECTOR_LMULF2 : VECTOR_LMUL1;
+            unsigned regions = vex.l ? SIMD_YMM : SIMD_XMM;
+            q0 = simd_access(dyn, ninst, x1, vex.v, regions, 0);
+            if (MODREG) {
+                q1 = simd_access(dyn, ninst, x1, (nextop & 7) + (rex.b << 3), regions, 0);
+            } else {
+                SMREAD();
+                addr = geted(dyn, addr, ninst, nextop, &ed, x3, x2, &fixedaddress, rex, NULL, 0, 0);
+                q1 = vpu_get_scratch(dyn);
+            }
+            rvv_set_vl_for_width(dyn, ninst, x1, VECTOR_SEW8, grouping, width);
+            if (!MODREG) VLE8_V(q1, ed, VECTOR_UNMASKED, VECTOR_NFIELD1);
+            GETGY_empty_vector(v0);
+            int products = vpu_get_scratch_lmul(dyn, grouping == VECTOR_LMUL1 ? VECTOR_LMUL2 : VECTOR_LMUL1);
+            int odd_products = vpu_get_scratch(dyn);
+            VWMULSU_VV(products, q1, q0, VECTOR_UNMASKED);
+            rvv_set_vl_for_width(dyn, ninst, x1, VECTOR_SEW16, grouping, width);
+            VNSRL_WI(odd_products, products, 16, VECTOR_UNMASKED);
+            VNSRL_WI(v0, products, 0, VECTOR_UNMASKED);
+            VSADD_VV(v0, v0, odd_products, VECTOR_UNMASKED);
             PUTGY_vector(v0, VECTOR_SEW16);
             break;
+        }
         case 0x08 ... 0x0A: {
             int sew = opcode - 0x08;
             if (sew == VECTOR_SEW8) INST_NAME("VPSIGNB Gx, Vx, Ex");
@@ -403,66 +415,76 @@ uintptr_t dynarec64_AVX_66_0F38_vector(dynarec_rv64_t* dyn, uintptr_t addr, uint
             VMAX_VV(v0, q0, v1, VECTOR_UNMASKED);
             PUTGY_vector(v0, VECTOR_SEW32);
             break;
-        case 0x20:
-            INST_NAME("VPMOVSXBW Gx, Ex");
+        case 0x20 ... 0x25:
+        case 0x30 ... 0x35: {
+            int zero_extend = opcode & 0x10;
+            int source_sew, result_sew;
+            switch (opcode & 7) {
+                case 0:
+                    INST_NAME(zero_extend ? "VPMOVZXBW Gx, Ex" : "VPMOVSXBW Gx, Ex");
+                    source_sew = VECTOR_SEW8;
+                    result_sew = VECTOR_SEW16;
+                    break;
+                case 1:
+                    INST_NAME(zero_extend ? "VPMOVZXBD Gx, Ex" : "VPMOVSXBD Gx, Ex");
+                    source_sew = VECTOR_SEW8;
+                    result_sew = VECTOR_SEW32;
+                    break;
+                case 2:
+                    INST_NAME(zero_extend ? "VPMOVZXBQ Gx, Ex" : "VPMOVSXBQ Gx, Ex");
+                    source_sew = VECTOR_SEW8;
+                    result_sew = VECTOR_SEW64;
+                    break;
+                case 3:
+                    INST_NAME(zero_extend ? "VPMOVZXWD Gx, Ex" : "VPMOVSXWD Gx, Ex");
+                    source_sew = VECTOR_SEW16;
+                    result_sew = VECTOR_SEW32;
+                    break;
+                case 4:
+                    INST_NAME(zero_extend ? "VPMOVZXWQ Gx, Ex" : "VPMOVSXWQ Gx, Ex");
+                    source_sew = VECTOR_SEW16;
+                    result_sew = VECTOR_SEW64;
+                    break;
+                case 5:
+                    INST_NAME(zero_extend ? "VPMOVZXDQ Gx, Ex" : "VPMOVSXDQ Gx, Ex");
+                    source_sew = VECTOR_SEW32;
+                    result_sew = VECTOR_SEW64;
+                    break;
+                default: return 0;
+            }
+            unsigned width = 16 << vex.l;
+            int widening = result_sew - source_sew;
             nextop = F8;
-            GETEY_vector_w(q0, 0, VECTOR_SEW8, 8 << vex.l);
+            if (MODREG) {
+                unsigned source_bytes = width >> widening;
+                unsigned regions = source_bytes <= 4 ? SIMD_LO32 : source_bytes == 8 ? SIMD_LO64 : SIMD_XMM;
+                q0 = simd_access(dyn, ninst, x1, (nextop & 7) + (rex.b << 3), regions, 0);
+            } else {
+                SMREAD();
+                addr = geted(dyn, addr, ninst, nextop, &ed, x3, x2, &fixedaddress, rex, NULL, 0, 0);
+                q0 = vpu_get_scratch(dyn);
+            }
+            simd_set_width(dyn, ninst, x1, result_sew, width);
+            if (!MODREG) VLE_V(q0, ed, source_sew, VECTOR_UNMASKED, VECTOR_NFIELD1);
             GETGY_empty_vector(v0);
             VEC_SRC_KEEP(q0, v0);
-            simd_set_width(dyn, ninst, x1, VECTOR_SEW16, 16 << vex.l);
-            VSEXT_VF2(v0, q0, VECTOR_UNMASKED);
-            PUTGY_vector(v0, VECTOR_SEW16);
+            switch (widening) {
+                case 1:
+                    if (zero_extend) VZEXT_VF2(v0, q0, VECTOR_UNMASKED);
+                    else VSEXT_VF2(v0, q0, VECTOR_UNMASKED);
+                    break;
+                case 2:
+                    if (zero_extend) VZEXT_VF4(v0, q0, VECTOR_UNMASKED);
+                    else VSEXT_VF4(v0, q0, VECTOR_UNMASKED);
+                    break;
+                case 3:
+                    if (zero_extend) VZEXT_VF8(v0, q0, VECTOR_UNMASKED);
+                    else VSEXT_VF8(v0, q0, VECTOR_UNMASKED);
+                    break;
+            }
+            PUTGY_vector(v0, result_sew);
             break;
-        case 0x21:
-            INST_NAME("VPMOVSXBD Gx, Ex");
-            nextop = F8;
-            GETEY_vector_w(q0, 0, VECTOR_SEW8, 4 << vex.l);
-            GETGY_empty_vector(v0);
-            VEC_SRC_KEEP(q0, v0);
-            simd_set_width(dyn, ninst, x1, VECTOR_SEW32, 16 << vex.l);
-            VSEXT_VF4(v0, q0, VECTOR_UNMASKED);
-            PUTGY_vector(v0, VECTOR_SEW32);
-            break;
-        case 0x22:
-            INST_NAME("VPMOVSXBQ Gx, Ex");
-            nextop = F8;
-            GETEY_vector_w(q0, 0, VECTOR_SEW8, 2 << vex.l);
-            GETGY_empty_vector(v0);
-            VEC_SRC_KEEP(q0, v0);
-            simd_set_width(dyn, ninst, x1, VECTOR_SEW64, 16 << vex.l);
-            VSEXT_VF8(v0, q0, VECTOR_UNMASKED);
-            PUTGY_vector(v0, VECTOR_SEW64);
-            break;
-        case 0x23:
-            INST_NAME("VPMOVSXWD Gx, Ex");
-            nextop = F8;
-            GETEY_vector_w(q0, 0, VECTOR_SEW16, 8 << vex.l);
-            GETGY_empty_vector(v0);
-            VEC_SRC_KEEP(q0, v0);
-            simd_set_width(dyn, ninst, x1, VECTOR_SEW32, 16 << vex.l);
-            VSEXT_VF2(v0, q0, VECTOR_UNMASKED);
-            PUTGY_vector(v0, VECTOR_SEW32);
-            break;
-        case 0x24:
-            INST_NAME("VPMOVSXWQ Gx, Ex");
-            nextop = F8;
-            GETEY_vector_w(q0, 0, VECTOR_SEW16, 4 << vex.l);
-            GETGY_empty_vector(v0);
-            VEC_SRC_KEEP(q0, v0);
-            simd_set_width(dyn, ninst, x1, VECTOR_SEW64, 16 << vex.l);
-            VSEXT_VF4(v0, q0, VECTOR_UNMASKED);
-            PUTGY_vector(v0, VECTOR_SEW64);
-            break;
-        case 0x25:
-            INST_NAME("VPMOVSXDQ Gx, Ex");
-            nextop = F8;
-            GETEY_vector_w(q0, 0, VECTOR_SEW32, 8 << vex.l);
-            GETGY_empty_vector(v0);
-            VEC_SRC_KEEP(q0, v0);
-            simd_set_width(dyn, ninst, x1, VECTOR_SEW64, 16 << vex.l);
-            VSEXT_VF2(v0, q0, VECTOR_UNMASKED);
-            PUTGY_vector(v0, VECTOR_SEW64);
-            break;
+        }
         case 0x28: {
             INST_NAME("VPMULDQ Gx, Vx, Ex");
             nextop = F8;
@@ -490,9 +512,12 @@ uintptr_t dynarec64_AVX_66_0F38_vector(dynarec_rv64_t* dyn, uintptr_t addr, uint
             INST_NAME("VPCMPEQQ Gx, Vx, Ex");
             nextop = F8;
             GETGY_empty_VYEY_vector(v0, q0, q1, VECTOR_SEW64);
-            VMSEQ_VV(VMASK, q0, q1, VECTOR_UNMASKED);
-            VXOR_VV(v0, v0, v0, VECTOR_UNMASKED);
-            VMERGE_VIM(v0, v0, 0x1f);
+            if (q0 == q1) {
+                VMV_V_I(v0, -1);
+            } else {
+                VMSEQ_VV(VMASK, q0, q1, VECTOR_UNMASKED);
+                VSBC_VVM(v0, q0, q0);
+            }
             PUTGY_vector(v0, VECTOR_SEW64);
             break;
         case 0x2A:
@@ -615,66 +640,6 @@ uintptr_t dynarec64_AVX_66_0F38_vector(dynarec_rv64_t* dyn, uintptr_t addr, uint
             VSE64_V(q1, ed, VECTOR_MASKED, VECTOR_NFIELD1);
             SMWRITE2();
             break;
-        case 0x30:
-            INST_NAME("VPMOVZXBW Gx, Ex");
-            nextop = F8;
-            GETEY_vector_w(q0, 0, VECTOR_SEW8, 8 << vex.l);
-            GETGY_empty_vector(v0);
-            VEC_SRC_KEEP(q0, v0);
-            simd_set_width(dyn, ninst, x1, VECTOR_SEW16, 16 << vex.l);
-            VZEXT_VF2(v0, q0, VECTOR_UNMASKED);
-            PUTGY_vector(v0, VECTOR_SEW16);
-            break;
-        case 0x31:
-            INST_NAME("VPMOVZXBD Gx, Ex");
-            nextop = F8;
-            GETEY_vector_w(q0, 0, VECTOR_SEW8, 4 << vex.l);
-            GETGY_empty_vector(v0);
-            VEC_SRC_KEEP(q0, v0);
-            simd_set_width(dyn, ninst, x1, VECTOR_SEW32, 16 << vex.l);
-            VZEXT_VF4(v0, q0, VECTOR_UNMASKED);
-            PUTGY_vector(v0, VECTOR_SEW32);
-            break;
-        case 0x32:
-            INST_NAME("VPMOVZXBQ Gx, Ex");
-            nextop = F8;
-            GETEY_vector_w(q0, 0, VECTOR_SEW8, 2 << vex.l);
-            GETGY_empty_vector(v0);
-            VEC_SRC_KEEP(q0, v0);
-            simd_set_width(dyn, ninst, x1, VECTOR_SEW64, 16 << vex.l);
-            VZEXT_VF8(v0, q0, VECTOR_UNMASKED);
-            PUTGY_vector(v0, VECTOR_SEW64);
-            break;
-        case 0x33:
-            INST_NAME("VPMOVZXWD Gx, Ex");
-            nextop = F8;
-            GETEY_vector_w(q0, 0, VECTOR_SEW16, 8 << vex.l);
-            GETGY_empty_vector(v0);
-            VEC_SRC_KEEP(q0, v0);
-            simd_set_width(dyn, ninst, x1, VECTOR_SEW32, 16 << vex.l);
-            VZEXT_VF2(v0, q0, VECTOR_UNMASKED);
-            PUTGY_vector(v0, VECTOR_SEW32);
-            break;
-        case 0x34:
-            INST_NAME("VPMOVZXWQ Gx, Ex");
-            nextop = F8;
-            GETEY_vector_w(q0, 0, VECTOR_SEW16, 4 << vex.l);
-            GETGY_empty_vector(v0);
-            VEC_SRC_KEEP(q0, v0);
-            simd_set_width(dyn, ninst, x1, VECTOR_SEW64, 16 << vex.l);
-            VZEXT_VF4(v0, q0, VECTOR_UNMASKED);
-            PUTGY_vector(v0, VECTOR_SEW64);
-            break;
-        case 0x35:
-            INST_NAME("VPMOVZXDQ Gx, Ex");
-            nextop = F8;
-            GETEY_vector_w(q0, 0, VECTOR_SEW32, 8 << vex.l);
-            GETGY_empty_vector(v0);
-            VEC_SRC_KEEP(q0, v0);
-            simd_set_width(dyn, ninst, x1, VECTOR_SEW64, 16 << vex.l);
-            VZEXT_VF2(v0, q0, VECTOR_UNMASKED);
-            PUTGY_vector(v0, VECTOR_SEW64);
-            break;
         case 0x36:
             if (!vex.l) return 0;
             INST_NAME("VPERMD Gx, Vx, Ex");
@@ -689,9 +654,13 @@ uintptr_t dynarec64_AVX_66_0F38_vector(dynarec_rv64_t* dyn, uintptr_t addr, uint
             INST_NAME("VPCMPGTQ Gx, Vx, Ex");
             nextop = F8;
             GETGY_empty_VYEY_vector(v0, q0, q1, VECTOR_SEW64);
-            VMSLT_VV(VMASK, q1, q0, VECTOR_UNMASKED);
-            VXOR_VV(v0, v0, v0, VECTOR_UNMASKED);
-            VMERGE_VIM(v0, v0, 0x1f);
+            if (q0 == q1) {
+                VMV_V_I(v0, 0);
+            } else {
+                ADDI(x4, xZR, 63);
+                VSSUB_VV(v0, q1, q0, VECTOR_UNMASKED);
+                VSRA_VX(v0, v0, x4, VECTOR_UNMASKED);
+            }
             PUTGY_vector(v0, VECTOR_SEW64);
             break;
         case 0x38:
@@ -875,12 +844,14 @@ uintptr_t dynarec64_AVX_66_0F38_vector(dynarec_rv64_t* dyn, uintptr_t addr, uint
                 SMWRITE2();
             }
             break;
-        case 0x92:
+        case 0x92: {
             INST_NAME("VGATHERDPS Gx, VSIB, Vx");
             nextop = F8;
             if (rex.w || ((nextop & 7) != 4) || MODREG) return 0;
             u8 = F8;
             gd = ((nextop & 0x38) >> 3) + (rex.r << 3);
+            int index = ((u8 >> 3) & 7) + (rex.x << 3);
+            if (gd == vex.v || gd == index || vex.v == index) return 0;
             if ((u8 & 7) == 5 && !(nextop & 0xC0)) {
                 int64_t i64 = F32S64;
                 MOV64x(x5, i64);
@@ -902,25 +873,32 @@ uintptr_t dynarec64_AVX_66_0F38_vector(dynarec_rv64_t* dyn, uintptr_t addr, uint
                     ADD(x5, x5, x4);
                 }
             }
-            ed = ((u8 >> 3) & 7) + (rex.x << 3);
             SMREAD();
-            q0 = vpu_get_scratch(dyn);
-            simd_load_reg(dyn, ninst, x1, q0, vex.v, 16 << vex.l, VECTOR_SEW32);
-            q1 = vpu_get_scratch(dyn);
-            simd_load_reg(dyn, ninst, x1, q1, ed, 16 << vex.l, VECTOR_SEW32);
-            GETGY_vector(q2, VECTOR_SEW32);
-            q4 = vpu_get_scratch_lmul(dyn, VECTOR_LMUL2);
-            rvv_set_vl_for_width(dyn, ninst, x1, VECTOR_SEW64, VECTOR_LMUL2, (32 << vex.l));
-            VSEXT_VF2(q4, q1, VECTOR_UNMASKED);
-            if (u8 >> 6) VSLL_VI(q4, q4, u8 >> 6, VECTOR_UNMASKED);
-            SET_AVX_VECTOR_WIDTH(x1, VECTOR_SEW32);
+            unsigned width = 16 << vex.l;
+            unsigned regions = vex.l ? SIMD_YMM : SIMD_XMM;
+            unsigned grouping = cpuext.vlen >= 2 * width ? VECTOR_LMULF2 : VECTOR_LMUL1;
+            unsigned index_grouping = grouping == VECTOR_LMULF2 ? VECTOR_LMUL1 : VECTOR_LMUL2;
+            q0 = simd_access(dyn, ninst, x1, vex.v, regions, 0);
+            q1 = simd_access(dyn, ninst, x1, index, regions, 0);
+            q2 = simd_access(dyn, ninst, x1, gd, regions, 0);
+            int offsets = vpu_get_scratch_lmul(dyn, index_grouping);
+            if (u8 >> 6) {
+                rvv_set_vl_for_width(dyn, ninst, x1, VECTOR_SEW32, grouping, width);
+                ADDI(x4, xZR, 1 << (u8 >> 6));
+                VWMUL_VX(offsets, q1, x4, VECTOR_UNMASKED);
+            } else {
+                rvv_set_vl_for_width(dyn, ninst, x1, VECTOR_SEW64, index_grouping, 2 * width);
+                VSEXT_VF2(offsets, q1, VECTOR_UNMASKED);
+            }
+            rvv_set_vl_for_width(dyn, ninst, x1, VECTOR_SEW32, grouping, width);
             VMSLT_VX(VMASK, q0, xZR, VECTOR_UNMASKED);
-            VLUXEI64_V(q2, q4, x5, VECTOR_MASKED, VECTOR_NFIELD1);
+            VLUXEI64_V(q2, offsets, x5, VECTOR_MASKED, VECTOR_NFIELD1);
             VAND_VX(q0, q0, xZR, VECTOR_MASKED);
             PUTGY_vector(q2, VECTOR_SEW32);
             gd = vex.v;
             PUTGY_vector(q0, VECTOR_SEW32);
             break;
+        }
         case 0x98:
             INST_NAME("VFMADD132PS/D Gx, Vx, Ex");
             nextop = F8;
@@ -1169,19 +1147,12 @@ uintptr_t dynarec64_AVX_66_0F38_vector(dynarec_rv64_t* dyn, uintptr_t addr, uint
             INST_NAME("VAESDEC Gx, Vx, Ex");
             nextop = F8;
             GETGY_empty_VYEY_vector(v0, q0, q1, VECTOR_SEW32);
-            if (v0 == q1) {
-                q2 = vpu_get_scratch(dyn);
-                VMV_V_V(q2, q1);
-                q1 = q2;
-            }
-            if (v0 != q0) VMV_V_V(v0, q0);
+            q2 = v0 == q1 ? vpu_get_scratch(dyn) : v0;
+            if (q2 != q0) VMV_V_V(q2, q0);
             v1 = vpu_get_scratch(dyn);
-            VXOR_VV(v1, v1, v1, VECTOR_UNMASKED);
-            VAESDF_VV(v0, v1);
-            MOV32w(x4, 0x63636363);
-            VMV_V_X(v1, x4);
-            VAESDM_VV(v1, v0);
-            VXOR_VV(v0, v1, q1, VECTOR_UNMASKED);
+            VMV_V_I(v1, 0);
+            VAESDM_VV(q2, v1);
+            VXOR_VV(v0, q2, q1, VECTOR_UNMASKED);
             PUTGY_vector(v0, VECTOR_SEW32);
             break;
         case 0xDF:
@@ -1206,6 +1177,7 @@ uintptr_t dynarec64_AVX_66_0F38_vector(dynarec_rv64_t* dyn, uintptr_t addr, uint
         case 0x13: {
             INST_NAME("VCVTPH2PS Gx, Ex");
             nextop = F8;
+            int half_width = 8 << vex.l;
             if (MODREG) {
                 ed = (nextop & 7) + (rex.b << 3);
                 v1 = simd_access(dyn, ninst, x1, ed, vex.l ? SIMD_XMM : SIMD_LO64, 0);
@@ -1213,7 +1185,8 @@ uintptr_t dynarec64_AVX_66_0F38_vector(dynarec_rv64_t* dyn, uintptr_t addr, uint
                 SMREAD();
                 addr = geted(dyn, addr, ninst, nextop, &ed, x2, x3, &fixedaddress, rex, NULL, 0, 0);
                 v1 = vpu_get_scratch(dyn);
-                rvv_set_vl_for_width(dyn, ninst, x1, VECTOR_SEW16, VECTOR_LMUL1, vex.l ? 16 : 8);
+                int half_grouping = cpuext.zvfh ? VECTOR_LMULF2 : VECTOR_LMUL1;
+                rvv_set_vl_for_width(dyn, ninst, x1, VECTOR_SEW16, half_grouping, half_width);
                 VLE16_V(v1, ed, VECTOR_UNMASKED, VECTOR_NFIELD1);
             }
             GETGY_empty_vector(v0);
@@ -1246,17 +1219,15 @@ uintptr_t dynarec64_AVX_66_0F38_vector(dynarec_rv64_t* dyn, uintptr_t addr, uint
                 PUTGY_vector(v0, VECTOR_SEW32);
                 break;
             }
-            rvv_set_vl_for_width(dyn, ninst, x1, VECTOR_SEW16, VECTOR_LMUL1, vex.l ? 16 : 8);
-            int expanded = vpu_get_scratch_lmul(dyn, VECTOR_LMUL2);
+            rvv_set_vl_for_width(dyn, ninst, x1, VECTOR_SEW16, VECTOR_LMULF2, half_width);
+            int expanded = v0 == v1 ? vpu_get_scratch(dyn) : v0;
             int payload = vpu_get_scratch(dyn);
-            VSLL_VI(payload, v1, 1, VECTOR_UNMASKED);
-            MOV32w(x4, 0xf800);
-            VMSGTU_VX(VMASK, payload, x4, VECTOR_UNMASKED);
             VFWCVT_F_F_V(expanded, v1, VECTOR_UNMASKED);
             SET_AVX_VECTOR_WIDTH(x1, VECTOR_SEW32);
             VSEXT_VF2(payload, v1, VECTOR_UNMASKED);
             VSLL_VI(payload, payload, 13, VECTOR_UNMASKED);
             MOV32w(x4, 0x70400000);
+            VMFNE_VV(VMASK, expanded, expanded, VECTOR_UNMASKED);
             VOR_VX(expanded, payload, x4, VECTOR_MASKED);
             PUTGY_vector(expanded, VECTOR_SEW32);
             break;
@@ -1602,7 +1573,7 @@ uintptr_t dynarec64_AVX_66_0F38_vector(dynarec_rv64_t* dyn, uintptr_t addr, uint
             nextop = F8;
             GETGDd;
             GETED(0);
-            GETVD;
+            vd = TO_NAT(vex.v);
             SLLxw(gd, ed, vd);
             break;
         case 0x41:
