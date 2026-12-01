@@ -45,8 +45,8 @@ option(BAD_PKILL "Set to ON to activate the workaround for incoherent pthread_ki
 option(SW64 "Set ON if targeting an SW64 based device" ${SW64})
 option(CI "Set to ON if running in CI" ${CI})
 option(WITH_MOLD "Set to ON to use with mold" ${WITH_MOLD})
-option(BOX32 "Set to ON to add Linux 32bits support" ${BOX32})
-option(BOX32_BINFMT "Also setup binfmt integration for box32" ${BOX32_BINFMT})
+option(BOX32 "Set to ON to add Linux 32bits support" ON)
+option(BOX32_BINFMT "Also setup binfmt integration for box32" ${BOX32})
 option(LARCH64_ABI_1 "Set to ON if building for Loongarch64 ABI 1.0 system" ${LARCH64_ABI_1})
 option(GDBJIT "Set to ON to enable GDB JIT support" ${GDBJIT})
 option(WOW64 "Set to ON if you want a WOW64 PE build in addition")
@@ -134,6 +134,15 @@ option(PPC64LE_DYNAREC "Set to ON to use PPC64LE Dynamic Recompilation" ${PPC64L
 option(STATICBUILD "Set to ON to have a static build (Warning, not working)" ${STATICBUILD})
 option(NO_LIB_INSTALL "Set ON to not install a few x86_64 libs that are used by many program" ${NO_LIB_INSTALL})
 option(NO_CONF_INSTALL "Set ON to not install config files" ${NO_CONF_INSTALL})
+
+# Box32 is not supported on static, Android or Termux builds
+if(STATICBUILD OR ANDROID OR TERMUX OR WINLATOR_GLIBC)
+    if(BOX32)
+        message(STATUS "Box32 is not supported on this target, disabling it")
+    endif()
+    set(BOX32 OFF CACHE BOOL "" FORCE)
+    set(BOX32_BINFMT OFF CACHE BOOL "" FORCE)
+endif()
 
 set(BOX64_PYTHON_MIN_VERSION 3.7)
 if(${CMAKE_VERSION} VERSION_LESS "3.12.2")
