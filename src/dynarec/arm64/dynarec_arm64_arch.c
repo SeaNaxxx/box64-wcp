@@ -8,6 +8,7 @@
 #include "dynablock.h"
 #include "x64emu.h"
 #include "emu/x64emu_private.h"
+#include "emu/x87emu_private.h"
 #include "emu/x64run_private.h"
 #include "dynarec/dynablock_private.h"
 #include "dynarec_arm64_arch.h"
@@ -95,16 +96,23 @@ static int arch_build(dynarec_arm_t* dyn, int ninst, arch_build_t* arch, int noa
 {
     memset(arch, 0, sizeof(arch_build_t));
     // flags
-    if(((dyn->insts[ninst].f_entry!=status_none && dyn->insts[ninst].f_entry!=status_none_pending)) || dyn->insts[ninst].need_nat_flags || dyn->insts[ninst].before_nat_flags) {
+#ifdef BOX64EC
+    // Box64EC restarts ninst from its start, so record the native flags live at its entry
+    uint8_t flags = dyn->insts[ninst].nat_flags_in;
+    int normal_carry = dyn->insts[ninst].normal_carry_in;
+#else
+    uint8_t flags = dyn->insts[ninst].need_nat_flags | dyn->insts[ninst].before_nat_flags;
+    int normal_carry = dyn->insts[ninst].normal_carry;
+#endif
+    if(((dyn->insts[ninst].f_entry!=status_none && dyn->insts[ninst].f_entry!=status_none_pending)) || flags) {
         arch->flags = 1;
         arch->flags_.defered = (dyn->insts[ninst].f_entry!=status_none && dyn->insts[ninst].f_entry!=status_none_pending);
-        uint8_t flags = dyn->insts[ninst].need_nat_flags | dyn->insts[ninst].before_nat_flags;
         arch->flags_.vf = !!(flags&NF_VF);
         arch->flags_.nf = !!(flags&NF_SF);
         arch->flags_.eq = !!(flags&NF_EQ);
         arch->flags_.cf = !!(flags&NF_CF);
         if(arch->flags_.cf)
-            arch->flags_.inv_cf = !dyn->insts[ninst].normal_carry;
+            arch->flags_.inv_cf = !normal_carry;
         arch->flags_.pf_v = !!(flags&NF_PF_V);
     }
     // opcode can handle unaligned
@@ -323,19 +331,25 @@ void adjust_arch(dynablock_t* db, x64emu_t* emu, arm_signal_context_t* p, uintpt
     }
     SUPER()
     #undef GO
+#ifdef BOX64EC
+    // Box64EC restarts ninst from its start: the caches are the state after ninst-1, but the flags must be
+    // the entry state of ninst, which differs from ninst-1's when ninst is a jump target
+    flags = NULL;
+    arch_arch_t* entry = (i > ninst) ? arch : next;
+    if((i > ninst || (uintptr_t)next < (uintptr_t)db->arch + db->arch_size) && entry->flags)
+        flags = (arch_flags_t*)((uintptr_t)entry + sizeof(arch_arch_t));
+    // without a record the flags are in xFlags and the df left in memory is stale
+    if(!flags)
+        emu->df = d_none;
+#endif
     if(flags) {
         dynarec_log_prefix(0, LOG_INFO, " flags[%s-%s%s%s%s] ", flags->defered?"defered":"", flags->nf?"S":"", flags->vf?"O":"", flags->eq?"Z":"", flags->cf?(flags->inv_cf?"C(inv)":"C"):"");
-#ifdef BOX64EC
-        // the native flags below are the live ones, a stale deferred df must not recompute over them
-        CHECK_FLAGS(emu);
-#else
         if(flags->defered) {
             CHECK_FLAGS(emu);
             //return;
         } else {
             emu->df = d_none;
         }
-#endif
         if(flags->nf) {
             CONDITIONAL_SET_FLAG(PSTATE(p)&(1<<NZCV_N), F_SF);
         }
@@ -407,7 +421,17 @@ void adjust_arch(dynablock_t* db, x64emu_t* emu, arm_signal_context_t* p, uintpt
     }
     if(x87) {
         dynarec_log_prefix(0, LOG_INFO, " x87[%x, pos=%x, type=%x (fpsimd=%p)] ", x87->x87, x87->x87_pos, x87->x87_type, fpsimd);
-        if (x87->delta) emu->top = (emu->top - x87->delta) & 7;
+        int delta = x87->delta;
+        if(delta) {
+            emu->fpu_stack += delta;
+            emu->top = (emu->top - delta) & 7;
+            if(delta > 0) {
+                emu->fpu_tags = delta >= 8 ? 0 : (uint16_t)(emu->fpu_tags << (2 * delta));
+            } else {
+                uint32_t tags = (uint16_t)emu->fpu_tags | ((uint32_t)TAGS_EMPTY << 16);
+                emu->fpu_tags = delta <= -8 ? TAGS_EMPTY : (uint16_t)(tags >> (-2 * delta));
+            }
+        }
         for(int i=0; i<8; ++i) {
             if(x87->x87&(1<<i)) {
                 int idx = EMM0 + ((x87->x87_pos>>(i*4))&0x0f);
