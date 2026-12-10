@@ -146,6 +146,7 @@ BOX64_DYNAREC_DIRTY=1
 [cs2]
 # Why did you modify these libraries, Valve?
 BOX64_EMULATED_LIBS=libfontconfig.so.1:libpangoft2-1.0.so.0:libpango-1.0.so.0
+BOX64_DYNAREC_STRONGMEM=1
 
 [dota2]
 BOX64_EMULATED_LIBS=libfontconfig.so.1:libpangoft2-1.0.so.0:libpango-1.0.so.0
@@ -920,6 +921,10 @@ BOX64_DYNAREC_CALLRET=1
 BOX64_MAXCPU=8
 BOX64_DYNAREC_DIRTY=1
 
+[NTEGame.exe]
+# this is for Neverness to Everness launcher, not game
+BOX64_DYNAREC_SAFEFLAGS=2
+
 [ActivationUI.exe]
 BOX64_DYNAREC_SAFEFLAGS=2
 BOX64_DYNAREC_STRONGMEM=1
@@ -981,6 +986,10 @@ BOX64_DYNAREC_DIRTY=1
 BOX64_DYNAREC_SAFEFLAGS=2
 BOX64_DYNAREC_STRONGMEM=1
 BOX64_DYNAREC_DIRTY=1
+
+[launcher_main.exe]
+# Wuthering Waves launcher
+BOX64_DYNAREC_DIRTY=2
 
 [LauncherPatcher.exe]
 BOX64_DYNAREC_STRONGMEM=1
