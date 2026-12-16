@@ -476,9 +476,9 @@ uintptr_t dynarec64_AVX_0F(dynarec_la64_t* dyn, uintptr_t addr, uintptr_t ip, in
                 } else {
                     for (int i = 0; i < (rex.is32bits ? 8 : 16); ++i) {
                         ymm_live_zero(dyn, ninst, i);
+                        dyn->lsx.ymm_used |= 1 << i;
                         if (dyn->lsx.avxcache[i].v != -1) {
                             q1 = dyn->lsx.avxcache[i].reg;
-                            dyn->lsx.ymm_used |= 1 << i;
                             dyn->lsx.avxcache[i].write = 1;
                             dyn->lsx.avxcache[i].upper_zero_pending = 0;
                             dyn->lsx.lsxcache[q1].t = LSX_CACHE_YMMW;
@@ -589,14 +589,37 @@ uintptr_t dynarec64_AVX_0F(dynarec_la64_t* dyn, uintptr_t addr, uintptr_t ip, in
             nextop = F8;
             GETGY_empty_VYEY_xy(v0, v1, v2, 1);
             u8 = F8;
-            d0 = fpu_get_scratch(dyn);
-            d1 = fpu_get_scratch(dyn);
-            if (v1 == v2) {
+            if (u8 == 0x44) {
+                VILVLxy(D, v0, v2, v1);
+            } else if (u8 == 0xee) {
+                VILVHxy(D, v0, v2, v1);
+            } else if (u8 == 0x88) {
+                VPICKEVxy(W, v0, v2, v1);
+            } else if (u8 == 0xdd) {
+                VPICKODxy(W, v0, v2, v1);
+            } else if (v1 == v2) {
                 VSHUF4Ixy(W, v0, v1, u8);
+            } else if (u8 == 0xe4 || u8 == 0x4e) {
+                u8 = u8 == 0xe4 ? 0xc : 0x9;
+                if (v0 == v2) {
+                    VSHUF4Ixy(D, v0, v1, u8 ^ 0xa);
+                } else {
+                    if (v0 != v1) VOR_Vxy(v0, v1, v1);
+                    VSHUF4Ixy(D, v0, v2, u8);
+                }
             } else {
-                VSHUF4Ixy(W, d0, v1, u8);
-                VSHUF4Ixy(W, d1, v2, u8 >> 4);
-                VPICKEVxy(D, v0, d1, d0);
+                if ((u8 & 0xf) != 0x4) {
+                    d0 = fpu_get_scratch(dyn);
+                    VSHUF4Ixy(W, d0, v1, u8);
+                    v1 = d0;
+                }
+                if ((u8 >> 4) == 0xe && v0 == v1) {
+                    VSHUF4Ixy(D, v0, v2, 0xc);
+                } else {
+                    d1 = fpu_get_scratch(dyn);
+                    VSHUF4Ixy(W, d1, v2, u8 >> 4);
+                    VPICKEVxy(D, v0, d1, v1);
+                }
             }
             break;
         default:

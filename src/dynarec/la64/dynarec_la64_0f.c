@@ -540,8 +540,7 @@ uintptr_t dynarec64_0F(dynarec_la64_t* dyn, uintptr_t addr, uintptr_t ip, int ni
                     GETGM(q0);
                     GETEM(q1, 0);
                     v0 = fpu_get_scratch(dyn);
-                    VLDI(v0, 0b0000010000111); // broadcast 0b10000111 as byte
-                    VAND_V(v0, v0, q1);
+                    VANDI_B(v0, q1, 0x87);
                     VMINI_BU(v0, v0, 0x1f);
                     VSHUF_B(q0, VZERO, q0, v0);
                     break;
@@ -660,19 +659,13 @@ uintptr_t dynarec64_0F(dynarec_la64_t* dyn, uintptr_t addr, uintptr_t ip, int ni
                         VEXT2XV_W_H(v0, q0);
                         VEXT2XV_W_H(v1, q1);
                         XVMUL_W(v0, v0, v1);
-                        VSRLI_W(v0, v0, 14);
-                        VADDI_WU(v0, v0, 1);
-                        VSRLNI_H_W(q0, v0, 1);
+                        VSRARNI_H_W(q0, v0, 15);
                     } else {
                         VMULWEV_W_H(v0, q0, q1);
                         VMULWOD_W_H(v1, q0, q1);
-                        VSRLI_W(v0, v0, 14);
-                        VSRLI_W(v1, v1, 14);
-                        VADDI_WU(v0, v0, 1);
-                        VADDI_WU(v1, v1, 1);
-                        VSRLNI_H_W(v1, v0, 1);
-                        VSHUF4I_W(v1, v1, 0b11011000);
-                        VSHUF4I_H(q0, v1, 0b11011000);
+                        VSRARNI_H_W(v0, v0, 15);
+                        VSRARNI_H_W(v1, v1, 15);
+                        VILVL_H(q0, v1, v0);
                     }
                     break;
                 case 0x1C:
@@ -2388,13 +2381,26 @@ uintptr_t dynarec64_0F(dynarec_la64_t* dyn, uintptr_t addr, uintptr_t ip, int ni
             GETGX(v0, 1);
             GETEX(v1, 0, 1);
             u8 = F8;
-            if (v0 == v1) {
+            if (u8 == 0x44) {
+                VILVL_D(v0, v1, v0);
+            } else if (u8 == 0xee) {
+                VILVH_D(v0, v1, v0);
+            } else if (u8 == 0x88) {
+                VPICKEV_W(v0, v1, v0);
+            } else if (u8 == 0xdd) {
+                VPICKOD_W(v0, v1, v0);
+            } else if (u8 == 0xe4 || u8 == 0x4e) {
+                VSHUF4I_D(v0, v1, u8 == 0xe4 ? 0xc : 0x9);
+            } else if (v0 == v1) {
                 VSHUF4I_W(v0, v0, u8);
             } else {
                 q1 = fpu_get_scratch(dyn);
-                VSHUF4I_W(v0, v0, u8);
-                VSHUF4I_W(q1, v1, u8);
-                VEXTRINS_D(v0, q1, 0x11); // v0[127:64] = q1[127:64]
+                if ((u8 & 0xf) != 0x4) VSHUF4I_W(v0, v0, u8);
+                if ((u8 >> 4) != 0xe) {
+                    VSHUF4I_W(q1, v1, u8);
+                    v1 = q1;
+                }
+                VEXTRINS_D(v0, v1, 0x11);
             }
             break;
         case 0xC7:
@@ -2412,15 +2418,7 @@ uintptr_t dynarec64_0F(dynarec_la64_t* dyn, uintptr_t addr, uintptr_t ip, int ni
                         DEFAULT;
                 }
             } else {
-                switch ((nextop >> 3) & 7) {
-                    case 4:
-                        INST_NAME("Unsupported XSAVEC Ed");
-                        FAKEED;
-                        UDF();
-                        break;
-                    default:
-                        DEFAULT;
-                }
+                DEFAULT;
             }
             break;
         case 0xC8:
@@ -2716,10 +2714,9 @@ uintptr_t dynarec64_0F(dynarec_la64_t* dyn, uintptr_t addr, uintptr_t ip, int ni
             GETGM(v0);
             GETEM(v1, 0);
             q0 = fpu_get_scratch(dyn);
-            VXOR_V(q0, q0, q0);
-            VMADDWEV_W_H(q0, v0, v1);
+            VMULWEV_W_H(q0, v0, v1);
             VMADDWOD_W_H(q0, v0, v1);
-            VBSLL_V(v0, q0, 0);
+            VOR_V(v0, q0, q0);
             break;
         case 0xF6:
             INST_NAME("PSADBW Gm, Em");

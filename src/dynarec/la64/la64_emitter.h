@@ -131,6 +131,9 @@
 // rd = rj != 0
 #define SNEZ(rd, rj) SLTU(rd, xZR, rj)
 
+// GR[rd] = GR[rk] == 0 ? 0 : GR[rj]
+#define MASKEQZ(rd, rj, rk) EMIT(type_3R(0b00000000000100110, rk, rj, rd))
+
 // GR[rd] = PC + SignExtend({imm20, 2'b0}, GRLEN)
 #define PCADDI(rd, imm20) EMIT(type_1RI20(0b0001100, imm20, rd))
 // GR[rd] = PC + SignExtend({imm20, 12'b0}, GRLEN)
@@ -1535,6 +1538,7 @@ LSX instruction starts with V, LASX instruction starts with XV.
 #define VSSRARN_B_H(vd, vj, vk)      EMIT(type_3R(0b01110001000000101, vk, vj, vd))
 #define VSSRARN_H_W(vd, vj, vk)      EMIT(type_3R(0b01110001000000110, vk, vj, vd))
 #define VSSRARN_W_D(vd, vj, vk)      EMIT(type_3R(0b01110001000000111, vk, vj, vd))
+#define VSRARNI_H_W(vd, vj, imm5)    EMIT(type_2RI5(0b01110011010111001, imm5, vj, vd))
 #define VSSRLRN_BU_H(vd, vj, vk)     EMIT(type_3R(0b01110001000010001, vk, vj, vd))
 #define VSSRLRN_HU_W(vd, vj, vk)     EMIT(type_3R(0b01110001000010010, vk, vj, vd))
 #define VSSRLRN_WU_D(vd, vj, vk)     EMIT(type_3R(0b01110001000010011, vk, vj, vd))

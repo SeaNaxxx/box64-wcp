@@ -64,8 +64,7 @@ uintptr_t dynarec64_AVX_66_0F38(dynarec_la64_t* dyn, uintptr_t addr, uintptr_t i
             nextop = F8;
             GETGY_empty_VYEY_xy(v0, v1, v2, 0);
             q0 = fpu_get_scratch(dyn);
-            VLDIxy(q0, 0b0000010001111); // broadcast 0b10001111 as byte
-            VAND_Vxy(q0, q0, v2);
+            VANDIxy(q0, v2, 0x8f);
             VMINIxy(BU, q0, q0, 0x1f);
             VSHUF_Bxy(v0, VZERO, v1, q0);
             break;
@@ -163,97 +162,93 @@ uintptr_t dynarec64_AVX_66_0F38(dynarec_la64_t* dyn, uintptr_t addr, uintptr_t i
             GETGY_empty_VYEY_xy(v0, v1, v2, 0);
             q0 = fpu_get_scratch(dyn);
             q1 = fpu_get_scratch(dyn);
+            VMULWEVxy(W_H, q0, v1, v2);
+            VMULWODxy(W_H, q1, v1, v2);
             if (vex.l) {
-                XVMULWEV_W_H(q0, v1, v2);
-                XVMULWOD_W_H(q1, v1, v2);
-                XVSRLI_W(q0, q0, 14);
-                XVSRLI_W(q1, q1, 14);
-                XVADDI_WU(q0, q0, 1);
-                XVADDI_WU(q1, q1, 1);
-                XVSRLNI_H_W(q0, q0, 1);
-                XVSRLNI_H_W(q1, q1, 1);
-                XVILVL_H(v0, q1, q0);
+                XVSRARNI_H_W(q0, q0, 15);
+                XVSRARNI_H_W(q1, q1, 15);
             } else {
-                VEXT2XV_W_H(q0, v1);
-                VEXT2XV_W_H(q1, v2);
-                XVMUL_W(q0, q0, q1);
-                XVSRLI_W(q0, q0, 14);
-                XVADDI_WU(q0, q0, 1);
-                XVSRLNI_H_W(q0, q0, 1);
-                XVPERMI_D(v0, q0, 0b1000);
+                VSRARNI_H_W(q0, q0, 15);
+                VSRARNI_H_W(q1, q1, 15);
             }
+            VILVLxy(H, v0, q1, q0);
             break;
         case 0x0C:
             INST_NAME("VPERMILPS Gx, Vx, Ex");
             nextop = F8;
             GETGY_empty_VYEY_xy(v0, v1, v2, 0);
-            d0 = fpu_get_scratch(dyn);
+            d0 = v0 == v1 ? fpu_get_scratch(dyn) : v0;
             VANDIxy(d0, v2, 0b11);
             VSHUFxy(W, d0, v1, v1);
-            VOR_Vxy(v0, d0, d0);
+            if (d0 != v0) VOR_Vxy(v0, d0, d0);
             break;
         case 0x0D:
             INST_NAME("VPERMILPD Gx, Vx, Ex");
             nextop = F8;
             GETGY_empty_VYEY_xy(v0, v1, v2, 0);
-            d0 = fpu_get_scratch(dyn);
-            VSRLIxy(D, d0, v2, 0x1);
-            VANDIxy(d0, d0, 0b1);
-            VSHUFxy(D, d0, v2, v1);
-            VOR_Vxy(v0, d0, d0);
+            d0 = v0 == v1 ? fpu_get_scratch(dyn) : v0;
+            // Older cores can zero lanes for out-of-range shuffle indices.
+            VSRLIxy(D, d0, v2, 1);
+            VANDIxy(d0, d0, 1);
+            VSHUFxy(D, d0, v1, v1);
+            if (d0 != v0) VOR_Vxy(v0, d0, d0);
             break;
         case 0x0E:
         case 0x0F:
-            if (opcode == 0x0E) {
-                INST_NAME("VTESTPS Gx, Ex");
-            } else {
-                INST_NAME("VTESTPD Gx, Ex");
-            }
+        case 0x17:
+            INST_NAME(opcode == 0x17 ? "VPTEST Gx, Ex" : opcode == 0x0E ? "VTESTPS Gx, Ex" : "VTESTPD Gx, Ex");
             nextop = F8;
             SETFLAGS(X_ALL, SF_SET, NAT_FLAGS_NOFUSION);
             GETGYxy(q0, 0);
             GETEYxy(q1, 0, 0);
+            if (opcode != 0x17) SET_DFNONE();
             if (!cpuext.lbt) {
                 CLEAR_FLAGS(x3);
             } else IFX (X_ALL) {
                 X64_SET_EFLAGS(xZR, X_ALL);
             }
-            SET_DFNONE();
             v0 = fpu_get_scratch(dyn);
             IFX (X_ZF) {
-                VAND_Vxy(v0, q1, q0);
-                if (opcode == 0x0E) {
-                    VMSKLTZxy(W, v0, v0);
-                } else {
-                    VMSKLTZxy(D, v0, v0);
+                int value = q0;
+                if (q0 != q1) {
+                    VAND_Vxy(v0, q1, q0);
+                    value = v0;
                 }
-                VSETEQZ_Vxy(fcc0, v0);
-                BCEQZ_MARK(fcc0);
+                if (opcode == 0x0E) {
+                    VMSKLTZxy(W, v0, value);
+                    value = v0;
+                } else if (opcode == 0x0F) {
+                    VMSKLTZxy(D, v0, value);
+                    value = v0;
+                }
+                VSETEQZ_Vxy(fcc0, value);
+                MOVCF2GR(x3, fcc0);
                 if (cpuext.lbt) {
-                    ADDI_D(x3, xZR, 1 << F_ZF);
+                    SLLI_D(x3, x3, F_ZF);
                     X64_SET_EFLAGS(x3, X_ZF);
                 } else {
-                    ORI(xFlags, xFlags, 1 << F_ZF);
+                    BSTRINS_D(xFlags, x3, F_ZF, F_ZF);
                 }
             }
-            MARK;
             IFX (X_CF) {
-                VANDN_Vxy(v0, q0, q1);
-                if (opcode == 0x0E) {
-                    VMSKLTZxy(W, v0, v0);
+                if (q0 == q1) {
+                    ADDI_D(x3, xZR, 1);
                 } else {
-                    VMSKLTZxy(D, v0, v0);
+                    VANDN_Vxy(v0, q0, q1);
+                    if (opcode == 0x0E) {
+                        VMSKLTZxy(W, v0, v0);
+                    } else if (opcode == 0x0F) {
+                        VMSKLTZxy(D, v0, v0);
+                    }
+                    VSETEQZ_Vxy(fcc0, v0);
+                    MOVCF2GR(x3, fcc0);
                 }
-                VSETEQZ_Vxy(fcc0, v0);
-                BCEQZ_MARK2(fcc0);
                 if (cpuext.lbt) {
-                    ADDI_D(x3, xZR, 1 << F_CF);
                     X64_SET_EFLAGS(x3, X_CF);
                 } else {
-                    ORI(xFlags, xFlags, 1 << F_CF);
+                    BSTRINS_D(xFlags, x3, F_CF, F_CF);
                 }
             }
-            MARK2;
             break;
         case 0x13:
             INST_NAME("VCVTPH2PS Gx, Ex");
@@ -280,56 +275,38 @@ uintptr_t dynarec64_AVX_66_0F38(dynarec_la64_t* dyn, uintptr_t addr, uintptr_t i
             GETGY_empty_VYEY_xy(v0, v1, v2, 0);
             XVPERM_W(v0, v2, v1);
             break;
-        case 0x17:
-            INST_NAME("VPTEST Gx, Ex");
-            nextop = F8;
-            SETFLAGS(X_ALL, SF_SET, NAT_FLAGS_NOFUSION);
-            GETGYxy(q0, 0);
-            GETEYxy(q1, 0, 0);
-            if (!cpuext.lbt) {
-                CLEAR_FLAGS(x3);
-            } else IFX (X_ALL) {
-                X64_SET_EFLAGS(xZR, X_ALL);
-            }
-            v0 = fpu_get_scratch(dyn);
-            IFX (X_ZF) {
-                VAND_Vxy(v0, q1, q0);
-                VSETEQZ_Vxy(fcc0, v0);
-                BCEQZ_MARK(fcc0);
-                if (cpuext.lbt) {
-                    ADDI_D(x3, xZR, 1 << F_ZF);
-                    X64_SET_EFLAGS(x3, X_ZF);
-                } else {
-                    ORI(xFlags, xFlags, 1 << F_ZF);
-                }
-            }
-            MARK;
-            IFX (X_CF) {
-                VANDN_Vxy(v0, q0, q1);
-                VSETEQZ_Vxy(fcc0, v0);
-                BCEQZ_MARK2(fcc0);
-                if (cpuext.lbt) {
-                    ADDI_D(x3, xZR, 1 << F_CF);
-                    X64_SET_EFLAGS(x3, X_CF);
-                } else {
-                    ORI(xFlags, xFlags, 1 << F_CF);
-                }
-            }
-            MARK2;
-            break;
         case 0x18:
-            INST_NAME("VBROADCASTSS Gx, Ex");
-            nextop = F8;
-            GETEYSS(q2, 0, 0);
-            GETGYxy_empty(q0);
-            VREPLVE0xy(W, q0, q2);
-            break;
         case 0x19:
-            INST_NAME("VBROADCASTSD Gx, Ex");
+            INST_NAME(opcode == 0x18 ? "VBROADCASTSS Gx, Ex" : "VBROADCASTSD Gx, Ex");
             nextop = F8;
-            GETEYSD(q2, 0, 0);
-            GETGYxy_empty(q0);
-            VREPLVE0xy(D, q0, q2);
+            if (MODREG) {
+                GETEYx(v1, 0, 0);
+                GETGYxy_empty(v0);
+                if (opcode == 0x18) {
+                    VREPLVE0xy(W, v0, v1);
+                } else {
+                    VREPLVE0xy(D, v0, v1);
+                }
+            } else {
+                SMREAD();
+                addr = geted(dyn, addr, ninst, nextop, &ed, x2, x1, &fixedaddress, rex, NULL, 1, 0);
+                GETGYxy_empty(v0);
+                if (opcode == 0x18) {
+                    if (!(fixedaddress & 3)) {
+                        VLDREPLxy(W, v0, ed, fixedaddress);
+                    } else {
+                        FLD_S(v0, ed, fixedaddress);
+                        VREPLVE0xy(W, v0, v0);
+                    }
+                } else {
+                    if (!(fixedaddress & 7)) {
+                        VLDREPLxy(D, v0, ed, fixedaddress);
+                    } else {
+                        FLD_D(v0, ed, fixedaddress);
+                        VREPLVE0xy(D, v0, v0);
+                    }
+                }
+            }
             break;
         case 0x1A:
             INST_NAME("VBROADCASTF128 Gx, Ex");

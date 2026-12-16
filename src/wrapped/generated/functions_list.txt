@@ -333,6 +333,7 @@
 #() fFpL
 #() fFpp
 #() dFEd
+#() dFEp
 #() dFid
 #() dFud
 #() dFdi
@@ -882,6 +883,7 @@
 #() pFEup
 #() pFEuV
 #() pFEuA
+#() pFEdd
 #() pFEpi
 #() pFEpu
 #() pFEpL
@@ -1612,6 +1614,7 @@
 #() pFEpip
 #() pFEpiV
 #() pFEpCL
+#() pFEpuu
 #() pFEpup
 #() pFEplp
 #() pFEpLL
@@ -5998,6 +6001,8 @@ wrappedlibc:
   - __vdprintf_chk
 - iFipii:
   - epoll_wait
+- iFipip:
+  - getaddrinfo_a
 - iFipup:
   - __xmknod
 - iFippi:
@@ -6714,6 +6719,7 @@ wrappedlibpython:
   - PyObject_CallMethodObjArgs
   - PyType_FromSpecWithBases
   - PyUnicode_FromFormatV
+  - _PyObject_CallFunction_SizeT
 - iFplp:
   - PyErr_ResourceWarning
   - PyErr_WarnFormat
@@ -6987,6 +6993,8 @@ wrappedlibx11:
   - XESetWireToEvent
 - pFpCL:
   - _XGetRequest
+- pFpuu:
+  - XkbGetKeyboard
 - iFpppp:
   - XCheckIfEvent
   - XIfEvent
@@ -7342,6 +7350,7 @@ wrappedpulse:
   - pa_context_set_sink_input_volume
   - pa_context_set_sink_port_by_index
   - pa_context_set_sink_volume_by_index
+  - pa_context_set_source_output_volume
   - pa_context_set_source_port_by_index
   - pa_context_set_source_volume_by_index
   - pa_stream_proplist_update
@@ -7720,9 +7729,13 @@ wrappedssh4:
 wrappedssl3:
 wrappedsystemd:
 - iFppV:
+  - sd_bus_message_append
   - sd_bus_message_read
 - iFppA:
+  - sd_bus_message_appendv
   - sd_bus_message_readv
+- iFppppp:
+  - sd_bus_add_match
 - iFpppppppp:
   - sd_bus_match_signal
 - iFppppppppV:
