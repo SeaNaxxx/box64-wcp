@@ -32,12 +32,12 @@
 int fpu_get_scratch(dynarec_rv64_t* dyn)
 {
     if (dyn->e.fpu_scratch < 7) return SCRATCH0 + dyn->e.fpu_scratch++;
-    abort();
+    __builtin_trap();
 }
 
 static int rvv_scratch_group_width(int lmul)
 {
-    if (lmul < VECTOR_LMUL1 || lmul > VECTOR_LMUL8) abort();
+    if (lmul < VECTOR_LMUL1 || lmul > VECTOR_LMUL8) __builtin_trap();
     return 1 << lmul;
 }
 
@@ -49,7 +49,7 @@ static int rvv_scratch_free(const dynarec_rv64_t* dyn, int base, int width)
 
 static int rvv_reserve_scratch(dynarec_rv64_t* dyn, int base, int width)
 {
-    if (base < 1 || base + width > 16 || (base & (width - 1)) || !rvv_scratch_free(dyn, base, width)) abort();
+    if (base < 1 || base + width > 16 || (base & (width - 1)) || !rvv_scratch_free(dyn, base, width)) __builtin_trap();
     uint16_t group = (uint16_t)(((1u << width) - 1) << base);
     dyn->e.vpu_scratch |= group;
     return base;
@@ -59,7 +59,7 @@ int vpu_get_scratch(dynarec_rv64_t* dyn)
 {
     for (int reg = 1; reg < 16; ++reg)
         if (rvv_scratch_free(dyn, reg, 1)) return rvv_reserve_scratch(dyn, reg, 1);
-    abort();
+    __builtin_trap();
 }
 
 int vpu_get_scratch_lmul(dynarec_rv64_t* dyn, int lmul)
@@ -67,7 +67,7 @@ int vpu_get_scratch_lmul(dynarec_rv64_t* dyn, int lmul)
     int width = rvv_scratch_group_width(lmul);
     for (int reg = width; reg + width <= 16; reg += width)
         if (rvv_scratch_free(dyn, reg, width)) return rvv_reserve_scratch(dyn, reg, width);
-    abort();
+    __builtin_trap();
 }
 
 void fpu_reset_scratch(dynarec_rv64_t* dyn)
@@ -957,7 +957,7 @@ int isUpper32Zero(dynarec_rv64_t* dyn, int ninst, int reg)
 static void simd_analyze_zeros(dynarec_rv64_t* dyn)
 {
     int n = dyn->size;
-    uint64_t* out = malloc(n * sizeof(*out));
+    uint64_t* out = box_malloc(n * sizeof(*out));
     if (!out) {
         for (int i = 0; i < n; ++i)
             dyn->insts[i].simd_zero_in = 0;
@@ -983,7 +983,7 @@ static void simd_analyze_zeros(dynarec_rv64_t* dyn)
             }
         }
     } while (changed);
-    free(out);
+    box_free(out);
 }
 
 static int simd_is_entry(const dynarec_rv64_t* dyn, int i)
@@ -1102,8 +1102,8 @@ static void simd_analyze_loop(dynarec_rv64_t* dyn, int header, simd_flow_t* flow
 
 static void simd_analyze_entries(dynarec_rv64_t* dyn)
 {
-    simd_flow_t* flow = calloc(dyn->size, sizeof(*flow));
-    int* work = malloc(dyn->size * sizeof(*work));
+    simd_flow_t* flow = box_calloc(dyn->size, sizeof(*flow));
+    int* work = box_malloc(dyn->size * sizeof(*work));
     for (int i = 0; i < dyn->size; ++i) {
         instruction_rv64_t* entry = &dyn->insts[i];
         entry->simd_entry = 0;
@@ -1129,8 +1129,8 @@ static void simd_analyze_entries(dynarec_rv64_t* dyn)
             entry->simd_carry &= 0x7777777777777777ULL;
         }
     }
-    free(work);
-    free(flow);
+    box_free(work);
+    box_free(flow);
 }
 
 void updateUpperLiveness(dynarec_rv64_t* dyn)

@@ -775,16 +775,16 @@
     }
 
 // Get EM as vector, might use x1, x2 and x3; requires SEW64
-#define GETEM_vector(a, D)                                                                  \
-    if (MODREG) {                                                                           \
-        a = mmx_get_reg_vector(dyn, ninst, x1, x2, x3, (nextop & 7));                       \
-    } else {                                                                                \
-        SMREAD();                                                                           \
-        addr = geted(dyn, addr, ninst, nextop, &ed, a, x3, &fixedaddress, rex, NULL, 1, D); \
-        int fp_ = fpu_get_scratch(dyn);                                                     \
-        a = vpu_get_scratch(dyn);                                                           \
-        FLD(fp_, ed, fixedaddress);                                                         \
-        VFMV_S_F(a, fp_);                                                                   \
+#define GETEM_vector(a, D)                                                                   \
+    if (MODREG) {                                                                            \
+        a = mmx_get_reg_vector(dyn, ninst, x1, x2, x3, (nextop & 7));                        \
+    } else {                                                                                 \
+        SMREAD();                                                                            \
+        addr = geted(dyn, addr, ninst, nextop, &ed, x2, x3, &fixedaddress, rex, NULL, 1, D); \
+        int fp_ = fpu_get_scratch(dyn);                                                      \
+        a = vpu_get_scratch(dyn);                                                            \
+        FLD(fp_, ed, fixedaddress);                                                          \
+        VFMV_S_F(a, fp_);                                                                    \
     }
 
 // Put Back EM if it was a memory and not an mm register; requires SEW64
@@ -1747,6 +1747,7 @@
 #define dynarec64_AVX_F3_0F_vector   STEPNAME(dynarec64_AVX_F3_0F_vector)
 
 #define geted               STEPNAME(geted)
+#define geted_pop           STEPNAME(geted_pop)
 #define geted16             STEPNAME(geted16)
 #define jump_to_epilog      STEPNAME(jump_to_epilog)
 #define jump_to_epilog_fast STEPNAME(jump_to_epilog_fast)
@@ -1988,6 +1989,7 @@ void simd_flush_upper(dynarec_rv64_t* dyn, int ninst, int s1, int a);
 
 /* setup r2 to address pointed by */
 uintptr_t geted(dynarec_rv64_t* dyn, uintptr_t addr, int ninst, uint8_t nextop, uint8_t* ed, uint8_t hint, uint8_t scratch, int64_t* fixaddress, rex_t rex, int* l, int i12, int delta);
+uintptr_t geted_pop(dynarec_rv64_t* dyn, uintptr_t addr, int ninst, uint8_t nextop, uint8_t* ed, int64_t* fixaddress, rex_t rex, int size);
 uintptr_t geted16(dynarec_rv64_t* dyn, uintptr_t addr, int ninst, uint8_t nextop, uint8_t* ed, uint8_t hint, uint8_t scratch, int64_t* fixaddress, rex_t rex, int i12);
 
 // generic x64 helper
