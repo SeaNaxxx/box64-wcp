@@ -300,7 +300,7 @@ GO(eventfd, iEui)
 //GO(eventfd_write, iEiU)
 GO2(execl, iEEpV, my32_execv)
 //GO2(execle, iEEpV, my32_execve)  // Nope! This one needs wrapping, because is char*, char*, ..., char*[]
-GO2(execlp, iEpV, my32_execvp)
+GO2(execlp, iEEpV, my32_execvp)
 GOWM(execv, iEEpp)      //%%
 GOM(execve, iEEppp)     //%% and this one too...
 GOWM(execvp, iEEpp)     //%%
@@ -322,7 +322,7 @@ GO(fclose, iES)
 GOW(fcloseall, iEv)
 GOM(fcntl, iEEiiN)   //%% this also use a vararg for 3rd argument
 GOM(__fcntl, iEEiiN) //%%
-GO2(__fcntl_time64, iEiiN, my_fcntl)
+GO2(__fcntl_time64, iEEiiN, my32_fcntl64)
 GOM(fcntl64, iEEiiN) //%%
 //GO(fcvt, pEdipp)
 //GO(fcvt_r, iEdipppL)
@@ -653,7 +653,7 @@ GOM(globfree64, vEEp)           //%%
 // glob_pattern_p   // Weak
 GOM(gmtime, pEEp)
 GOM(__gmtime64, pEEp)
-GO2(__gmtime_r, pEpp, my32_gmtime_r)
+GO2(__gmtime_r, pEEpp, my32_gmtime_r)
 GOWM(gmtime_r, pEEpp)
 GO(gnu_dev_major, uEU)
 GO(gnu_dev_makedev, UEuu)
@@ -1096,7 +1096,8 @@ GO(lsetxattr, iEpppLi)
 //GO(lutimes, iEpp)
 GOM(__lxstat, iEEipp)       //%%
 GOM(__lxstat64, iEEipp)     //%%
-GO(madvise, iEpLi)
+GO2(__madvise, iEEpLi, my_madvise)       //%%
+GOW2(madvise, iEEpLi, my_madvise)        //%%
 GOWM(makecontext, vEEppiV)   //%%
 GOW(mallinfo, pEv)
 GOM(malloc, pEL)            //%%,noE
@@ -1293,7 +1294,7 @@ GO(posix_fadvise, iEilli)
 GO(posix_fadvise64, iEiIIi)
 GO(posix_fallocate, iEill)
 GO(posix_fallocate64, iEiII)
-GO(posix_madvise, iEpLi)
+GO2(posix_madvise, iEEpLi, my_posix_madvise) //%%
 GOW(posix_memalign, iEBp_LL)
 // posix_openpt // Weak
 GOM(posix_spawn, iEEpppppp) //%%
@@ -1631,7 +1632,7 @@ GOW(sigprocmask, iEipp)
 // sigrelse
 // sigreturn    // Weak
 GOM(sigset, pEEip) //%%
-GOM(__sigsetjmp, iEEp) //%%
+GOM(__sigsetjmp, iEEpi) //%%
 GOW(sigsetmask, iEi)
 // sigstack
 GOW(sigsuspend, iEp)
@@ -1784,7 +1785,7 @@ GO(__strtoll_internal, IEpBp_ii)
 GO(__strtoll_l, IEpBp_ia)
 GO2(__isoc23_strtoll_l, IEpBp_ia, __strtoll_l)
 GOW(strtoll_l, IEpBp_ia)
-GOW(strtoq, IEppi)  // is that ok?
+GOW(strtoq, IEpBp_i)
 GOM(strtoul, LEpBp_i)   //%%,noE
 GO2(__strtoul_internal, LEpBp_ii, my32_strtoul) //%%,noE
 GO(strtoull, UEpBp_i)
@@ -1882,7 +1883,7 @@ GOM(timegm, lEEriiiiiiiiilt_)   //%%
 // timelocal    // Weak
 GO(timerfd_create, iEii)
 //GO(timerfd_gettime, iEip)
-GO(timerfd_settime, iEiirLL_BLL_)
+GO(timerfd_settime, iEiirLLLL_BLLLL_)
 GOW(times, iEBllll_)
 DATAM(timezone, 4)
 DATAM(__timezone, 4)   // type B
