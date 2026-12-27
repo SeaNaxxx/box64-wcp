@@ -108,6 +108,7 @@
 #() LFi
 #() LFu
 #() LFd
+#() LFl
 #() LFL
 #() LFp
 #() pFE
@@ -524,7 +525,9 @@
 #() vFpiL
 #() vFpip
 #() vFpiS
+#() vFpCi
 #() vFpCu
+#() vFpWi
 #() vFpui
 #() vFpuI
 #() vFpuC
@@ -536,6 +539,7 @@
 #() vFpul
 #() vFpuL
 #() vFpup
+#() vFpUi
 #() vFpUu
 #() vFpUU
 #() vFpff
@@ -647,6 +651,7 @@
 #() iFpil
 #() iFpiL
 #() iFpip
+#() iFpiO
 #() iFpiN
 #() iFpiH
 #() iFpIi
@@ -724,10 +729,12 @@
 #() CFipp
 #() CFuUu
 #() CFuff
+#() CFpCi
 #() CFppi
 #() CFppp
 #() WFWpL
 #() WFpip
+#() WFpWi
 #() WFppp
 #() uFEpp
 #() uFiuu
@@ -789,6 +796,7 @@
 #() uFbuu
 #() uFbuU
 #() UFpup
+#() UFpUi
 #() UFpUU
 #() UFppi
 #() UFbCC
@@ -986,6 +994,7 @@
 #() SFEpp
 #() SFpLp
 #() SFppS
+#() HFpHi
 #() vWpup
 #() iWEip
 #() iWEpp
@@ -1294,7 +1303,6 @@
 #() iFpipu
 #() iFpipL
 #() iFpipp
-#() iFpipV
 #() iFpIip
 #() iFpISp
 #() iFpCCC
@@ -1541,6 +1549,7 @@
 #() lFEppS
 #() lFiiLu
 #() lFiipL
+#() lFiLpp
 #() lFipiI
 #() lFipil
 #() lFipLi
@@ -2178,6 +2187,11 @@
 #() iFSppLp
 #() iFSpppi
 #() IFpLIII
+#() CFppCii
+#() CFppWii
+#() CFppuii
+#() CFppUii
+#() CFppHii
 #() uFEiupp
 #() uFEippp
 #() uFEpipp
@@ -2298,6 +2312,7 @@
 #() LFpLLLp
 #() LFpLpuu
 #() LFpLpLi
+#() LFpLpLu
 #() LFpLpLp
 #() LFpLppu
 #() LFpLppL
@@ -2902,6 +2917,7 @@
 #() fFpppppL
 #() dFpppppL
 #() lFEippLL
+#() lFiLpppi
 #() lFipipLu
 #() lFipLipu
 #() lFipLipp
@@ -3598,6 +3614,7 @@
 #() iFpLpppppp
 #() iFppillppp
 #() iFppipiipi
+#() iFppippipp
 #() iFppuiiuuu
 #() iFppuuuuuu
 #() iFppuuUpUu
@@ -3845,7 +3862,9 @@
 #() uFuulpiuiuf
 #() uFpuupuppuu
 #() uFpLiipLLLp
+#() uFppupipppp
 #() uFppLpLuppp
+#() uFpppupippp
 #() uFppppppppp
 #() uFbupuuuuup
 #() UFbCCCuwwup
@@ -4344,6 +4363,8 @@
 #() iFEpuvvppp -> iFEpuppp
 wrappedalure:
 wrappedalut:
+wrappedandroidshmem:
+wrappedandroidsupport:
 wrappedanl:
 wrappedatk:
 - vFp:
@@ -5557,6 +5578,7 @@ wrappedgtkx112:
 - pFpipppppppi:
   - gtk_toolbar_insert_element
 wrappedharfbuzzsubset:
+wrappediconv:
 wrappedicui18n64:
 wrappedicui18n66:
 wrappedicui18n67:
@@ -7803,6 +7825,7 @@ wrappedtcmallocminimal:
 - pFpLiiil:
   - mmap
   - mmap64
+wrappedtermuxexec:
 wrappedudev0:
 wrappedudev1:
 - vFpp:
@@ -8016,6 +8039,10 @@ wrappedxml2:
 - vFpppp:
   - xmlSchemaSetParserErrors
   - xmlSchemaSetValidErrors
+- iFpipV:
+  - xmlStrPrintf
+- iFpipA:
+  - xmlStrVPrintf
 - iFpppi:
   - xmlSAXUserParseMemory
 - iFpppp:
